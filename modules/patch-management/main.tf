@@ -1,7 +1,7 @@
 resource "aws_ssm_patch_baseline" "amazon_linux" {
   name             = "${var.project_name}-amazon-linux-patch-baseline"
   description      = "Approved security patches for Amazon Linux managed nodes"
-  operating_system = "AMAZON_LINUX_2"
+  operating_system = "UBUNTU"
 
   approved_patches_compliance_level    = "CRITICAL"
   approved_patches_enable_non_security = false
@@ -17,7 +17,7 @@ resource "aws_ssm_patch_baseline" "amazon_linux" {
 
     patch_filter {
       key    = "PRODUCT"
-      values = ["AmazonLinux2"]
+      values = ["UbuntuServer24.04"]
     }
   }
 }

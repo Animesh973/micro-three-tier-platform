@@ -1,3 +1,4 @@
+
 module "vpc" {
   source = "./modules/vpc"
 
@@ -9,27 +10,44 @@ module "vpc" {
 }
 
 module "security" {
-  source   = "./modules/security"
-  vpc_id   = module.vpc.vpc_id
-  app_port = 8081
-  db_port  = 3306
+  source = "./modules/security"
+
+  vpc_id       = module.vpc.vpc_id
+  vpc_cidr     = var.vpc_cidr
+  project_name = var.project_name
+}
+
+# SSM interface endpoints.
+locals {
+  ssm_services = toset([
+    "ssm",
+    "ssmmessages",
+    "ec2messages"
+  ])
 }
 
 resource "aws_vpc_endpoint" "ssm" {
+  for_each = local.ssm_services
+
   vpc_id              = module.vpc.vpc_id
-  service_name        = "com.amazonaws.${var.aws_region}.ssm"
+  service_name        = "com.amazonaws.${var.aws_region}.${each.key}"
   vpc_endpoint_type   = "Interface"
   private_dns_enabled = true
-  subnet_ids          = module.vpc.private_subnet_ids
-  security_group_ids  = [module.security.ssm_endpoint_sg_id]
+
+  subnet_ids = module.vpc.private_subnet_ids
+
+  security_group_ids = [
+    module.security.ssm_endpoint_sg_id
+  ]
 
   tags = {
-    Name = "${var.project_name}-ssm-endpoint"
+    Name = "${var.project_name}-${each.key}-endpoint"
   }
 }
 
 module "ecr" {
-  source       = "./modules/ecr"
+  source = "./modules/ecr"
+
   project_name = var.project_name
 }
 
@@ -45,86 +63,41 @@ module "iam" {
   source = "./modules/iam"
 
   project_name = var.project_name
-
-  efs_file_system_arn   = module.efs.file_system_arn
-  efs_access_point_arns = module.efs.access_point_arns
+  environment  = var.environment
 }
+
 module "alb" {
   source = "./modules/alb"
 
   project_name      = var.project_name
   vpc_id            = module.vpc.vpc_id
   public_subnet_ids = module.vpc.public_subnet_ids
-  dev_alb_sg_id     = module.security.dev_alb_sg_id
-  prod_alb_sg_id    = module.security.prod_alb_sg_id
-  app_port          = 8081
+  alb_sg_id         = module.security.alb_sg_id
 }
 
-module "ecs" {
-  source = "./modules/ecs"
+module "ec2_asg" {
+  source = "./modules/ec2-asg"
 
   project_name = var.project_name
   aws_region   = var.aws_region
+  environment  = var.environment
 
   private_subnet_ids = module.vpc.private_subnet_ids
+  ec2_sg_id          = module.security.ec2_sg_id
 
-  dev_ecs_sg_id  = module.security.dev_ecs_sg_id
-  prod_ecs_sg_id = module.security.prod_ecs_sg_id
+  instance_profile_name = module.iam.instance_profile_name
+  target_group_arn      = module.alb.target_group_arn
 
-  repository_url = module.ecr.repository_url
+  efs_file_system_id = module.efs.file_system_id
+  repository_url     = module.ecr.repository_url
+  image_tag          = var.image_tag
 
-  execution_role_arns = module.iam.execution_role_arns
-  task_role_arns      = module.iam.task_role_arns
-  target_group_arns   = module.alb.target_group_arns
-
-  efs_file_system_id   = module.efs.file_system_id
-  efs_access_point_ids = module.efs.access_point_ids
-
-  app_port = 8081
-}
-module "autoscaling" {
-  source = "./modules/auto-scaling"
-
-  cluster_names = module.ecs.cluster_names
-  service_names = module.ecs.service_names
-
-  min_capacity = {
-    dev  = 1
-    prod = 2
-  }
-
-  max_capacity = {
-    dev  = 3
-    prod = 5
-  }
-
-  cpu_target = 60
+  instance_type    = var.instance_type
+  desired_capacity = var.desired_capacity
+  min_size         = var.min_size
+  max_size         = var.max_size
 }
 
-locals {
-  monitoring_environments = toset(["dev", "prod"])
-}
-
-module "monitoring" {
-  source   = "./modules/cloudwatch"
-  for_each = local.monitoring_environments
-
-  project_name  = var.project_name
-  environment   = each.key
-  sns_topic_arn = module.notifications.topic_arn
-  cluster_name  = module.ecs.cluster_names[each.key]
-  service_name  = module.ecs.service_names[each.key]
-
-  alb_arn_suffix = element(
-    split(":", module.alb.alb_arns[each.key]),
-    5
-  )
-
-  target_group_arn_suffix = element(
-    split(":", module.alb.target_group_arns[each.key]),
-    5
-  )
-}
 module "notifications" {
   source = "./modules/sns"
 
@@ -132,8 +105,45 @@ module "notifications" {
   alert_email  = var.alert_email
 }
 
-module "patch_management" {
-  source = "./modules/patch-management"
+# Alarm when EC2 Auto Scaling group average CPU is high.
+resource "aws_cloudwatch_metric_alarm" "ec2_cpu" {
+  alarm_name          = "${var.project_name}-ec2-high-cpu"
+  alarm_description   = "Veridox EC2 Auto Scaling group CPU is high"
+  comparison_operator = "GreaterThanOrEqualToThreshold"
 
-  project_name = var.project_name
+  evaluation_periods = 2
+  period             = 300
+  metric_name        = "CPUUtilization"
+  namespace          = "AWS/EC2"
+  statistic          = "Average"
+  threshold          = 80
+
+  dimensions = {
+    AutoScalingGroupName = module.ec2_asg.autoscaling_group_name
+  }
+
+  treat_missing_data = "notBreaching"
+  alarm_actions      = [module.notifications.topic_arn]
+}
+
+# Alarm when the ALB has unhealthy EC2 targets.
+resource "aws_cloudwatch_metric_alarm" "alb_unhealthy" {
+  alarm_name          = "${var.project_name}-alb-unhealthy-targets"
+  alarm_description   = "Veridox ALB has unhealthy EC2 targets"
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+
+  evaluation_periods = 2
+  period             = 300
+  metric_name        = "UnHealthyHostCount"
+  namespace          = "AWS/ApplicationELB"
+  statistic          = "Maximum"
+  threshold          = 1
+
+  dimensions = {
+    LoadBalancer = module.alb.alb_arn_suffix
+    TargetGroup  = module.alb.target_group_arn_suffix
+  }
+
+  treat_missing_data = "notBreaching"
+  alarm_actions      = [module.notifications.topic_arn]
 }

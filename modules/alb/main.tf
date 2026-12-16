@@ -1,43 +1,27 @@
 
-locals {
-  environments = {
-    dev = {
-      security_group_id = var.dev_alb_sg_id
-    }
-    prod = {
-      security_group_id = var.prod_alb_sg_id
-    }
-  }
-}
-
-# Create Dev and Prod Application Load Balancers
 resource "aws_lb" "app" {
-  for_each = local.environments
-
-  name               = "${var.project_name}-${each.key}-alb"
+  name               = "${var.project_name}-alb"
   internal           = false
   load_balancer_type = "application"
 
-  security_groups = [each.value.security_group_id]
+  security_groups = [var.alb_sg_id]
   subnets         = var.public_subnet_ids
 
   enable_deletion_protection = false
 
   tags = {
-    Name        = "${var.project_name}-${each.key}-alb"
-    Environment = each.key
+    Name = "${var.project_name}-alb"
   }
 }
 
-# Create target groups
 resource "aws_lb_target_group" "app" {
-  for_each = local.environments
-
-  name        = "${var.project_name}-${each.key}-tg"
-  port        = var.app_port
+  name        = "${var.project_name}-ec2-tg"
+  port        = 80
   protocol    = "HTTP"
-  target_type = "ip"
+  target_type = "instance"
   vpc_id      = var.vpc_id
+
+  deregistration_delay = 30
 
   stickiness {
     enabled         = true
@@ -47,7 +31,7 @@ resource "aws_lb_target_group" "app" {
 
   health_check {
     enabled             = true
-    path                = "/actuator/health"
+    path                = "/health"
     protocol            = "HTTP"
     matcher             = "200"
     interval            = 30
@@ -57,21 +41,17 @@ resource "aws_lb_target_group" "app" {
   }
 
   tags = {
-    Name        = "${var.project_name}-${each.key}-tg"
-    Environment = each.key
+    Name = "${var.project_name}-ec2-tg"
   }
 }
 
-# Create HTTP listeners
 resource "aws_lb_listener" "http" {
-  for_each = local.environments
-
-  load_balancer_arn = aws_lb.app[each.key].arn
+  load_balancer_arn = aws_lb.app.arn
   port              = 80
   protocol          = "HTTP"
 
   default_action {
     type             = "forward"
-    target_group_arn = aws_lb_target_group.app[each.key].arn
+    target_group_arn = aws_lb_target_group.app.arn
   }
 }

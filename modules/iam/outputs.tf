@@ -1,16 +1,8 @@
 
-output "execution_role_arns" {
-  description = "ECS task execution role ARNs"
-  value = {
-    for environment, role in aws_iam_role.execution :
-    environment => role.arn
-  }
+output "instance_profile_name" {
+  value = aws_iam_instance_profile.ec2.name
 }
 
-output "task_role_arns" {
-  description = "ECS task role ARNs"
-  value = {
-    for environment, role in aws_iam_role.task :
-    environment => role.arn
-  }
+output "ec2_role_arn" {
+  value = aws_iam_role.ec2.arn
 }

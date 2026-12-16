@@ -1,0 +1,146 @@
+
+#!/bin/bash
+set -euxo pipefail
+
+exec > >(tee -a /var/log/veridox-bootstrap.log) 2>&1
+
+REGION="${aws_region}"
+ENVIRONMENT="${environment}"
+PROJECT="${project_name}"
+EFS_ID="${efs_file_system_id}"
+REPOSITORY_URL="${repository_url}"
+IMAGE_TAG="${image_tag}"
+
+export DEBIAN_FRONTEND=noninteractive
+
+apt-get update
+apt-get install -y docker.io docker-compose-v2 awscli jq git binutils nfs-common
+
+systemctl enable docker
+systemctl start docker
+
+mkdir -p /opt/veridox
+mkdir -p /mnt/veridox/pdfs
+
+# Install the EFS mount helper.
+cd /tmp
+git clone --depth 1 https://github.com/aws/efs-utils.git
+cd efs-utils
+./build-deb.sh
+apt-get install -y ./build/amazon-efs-utils*.deb
+
+# Mount shared PDF storage.
+mount -t efs -o tls "$${EFS_ID}:/" /mnt/veridox/pdfs
+
+echo "$${EFS_ID}:/ /mnt/veridox/pdfs efs _netdev,tls 0 0" >> /etc/fstab
+
+# Get the EC2 instance ID using IMDSv2.
+TOKEN=$(curl -X PUT \
+  "http://169.254.169.254/latest/api/token" \
+  -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")
+
+INSTANCE_ID=$(curl -H "X-aws-ec2-metadata-token: $TOKEN" \
+  http://169.254.169.254/latest/meta-data/instance-id)
+
+# Create Docker Compose environment file.
+cd /opt/veridox
+touch .env
+chmod 600 .env
+
+write_env() {
+  python3 - "$1" "$2" <<'PY'
+import json
+import sys
+
+key = sys.argv[1]
+value = sys.argv[2].replace("$", "$$")
+
+with open("/opt/veridox/.env", "a") as file:
+    file.write(key + "=" + json.dumps(value) + "\n")
+PY
+}
+
+get_parameter() {
+  aws ssm get-parameter \
+    --region "$REGION" \
+    --name "/veridox/$${ENVIRONMENT}/application/$1" \
+    --with-decryption \
+    --query "Parameter.Value" \
+    --output text
+}
+
+get_optional_parameter() {
+  get_parameter "$1" 2>/dev/null || true
+}
+
+write_env "REPOSITORY_URL" "$REPOSITORY_URL"
+write_env "IMAGE_TAG" "$IMAGE_TAG"
+write_env "EC2_INSTANCE_ID" "$INSTANCE_ID"
+
+write_env "SERVER_PORT" "8081"
+write_env "PDF_STORAGE_PATH" "/mnt/veridox/pdfs"
+write_env "TESSDATA_PATH" "/app/tessdata"
+
+# Required application parameters.
+write_env "MONGODB_URI" "$(get_parameter mongodb_uri)"
+write_env "JWT_SECRET" "$(get_parameter jwt_secret)"
+write_env "APP_FRONTEND_URL" "$(get_parameter app_frontend_url)"
+
+# Optional application parameters.
+write_env "GROQ_API_KEY" "$(get_optional_parameter groq_api_key)"
+write_env "GROQ_BASE_URL" "$(get_optional_parameter groq_base_url)"
+write_env "GROQ_CHAT_MODEL" "$(get_optional_parameter groq_chat_model)"
+write_env "GROQ_ANALYSIS_MODEL" "$(get_optional_parameter groq_analysis_model)"
+write_env "GROQ_TEMPERATURE" "$(get_optional_parameter groq_temperature)"
+write_env "GOOGLE_CLIENT_ID" "$(get_optional_parameter google_client_id)"
+write_env "GOOGLE_CLIENT_SECRET" "$(get_optional_parameter google_client_secret)"
+write_env "JWT_EXPIRATION" "$(get_optional_parameter jwt_expiration)"
+write_env "BREVO_API_KEY" "$(get_optional_parameter brevo_api_key)"
+write_env "EMAIL_SENDER" "$(get_optional_parameter email_sender)"
+write_env "EMAIL_SENDER_NAME" "$(get_optional_parameter email_sender_name)"
+
+# Create the production Compose file.
+cat > /opt/veridox/docker-compose.yml <<'YAML'
+services:
+  backend:
+    image: $${REPOSITORY_URL}:$${IMAGE_TAG}-backend
+    container_name: veridox-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    expose:
+      - "8081"
+    volumes:
+      - /mnt/veridox/pdfs:/mnt/veridox/pdfs
+    networks:
+      - veridox
+
+  frontend:
+    image: $${REPOSITORY_URL}:$${IMAGE_TAG}-frontend
+    container_name: veridox-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - veridox
+
+networks:
+  veridox:
+    driver: bridge
+YAML
+
+# Authenticate to ECR.
+REGISTRY=$(echo "$$REPOSITORY_URL" | cut -d/ -f1)
+
+aws ecr get-login-password --region "$REGION" |
+  docker login --username AWS --password-stdin "$REGISTRY"
+
+cd /opt/veridox
+
+docker compose pull
+docker compose up -d
+
+# Keep Docker enabled after reboots.
+systemctl enable docker

@@ -22,3 +22,9 @@ private_subnet_cidrs = [
   "10.0.12.0/24"
 ]
 alert_email = "animeshj425@gmail.com"
+
+image_tag        = "prod"
+instance_type    = "t3.small"
+desired_capacity = 2
+min_size         = 2
+max_size         = 4

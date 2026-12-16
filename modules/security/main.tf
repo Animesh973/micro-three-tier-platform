@@ -1,291 +1,103 @@
 
-# Dev ALB Security Group
-resource "aws_security_group" "dev_alb" {
-  name        = "veridox-dev-alb-sg"
-  description = "Allow public traffic to Dev ALB"
+resource "aws_security_group" "alb" {
+  name        = "${var.project_name}-alb-sg"
+  description = "Public access to Veridox ALB"
   vpc_id      = var.vpc_id
 
   tags = {
-    Name        = "veridox-dev-alb-sg"
-    Environment = "dev"
+    Name = "${var.project_name}-alb-sg"
   }
 }
 
-# Prod ALB Security Group
-resource "aws_security_group" "prod_alb" {
-  name        = "veridox-prod-alb-sg"
-  description = "Allow public traffic to Prod ALB"
+resource "aws_security_group" "ec2" {
+  name        = "${var.project_name}-ec2-sg"
+  description = "Veridox EC2 application instances"
   vpc_id      = var.vpc_id
 
   tags = {
-    Name        = "veridox-prod-alb-sg"
-    Environment = "prod"
+    Name = "${var.project_name}-ec2-sg"
   }
 }
 
-# Dev ECS Security Group
-resource "aws_security_group" "dev_ecs" {
-  name        = "veridox-dev-ecs-sg"
-  description = "Allow traffic only from Dev ALB"
-  vpc_id      = var.vpc_id
-
-  tags = {
-    Name        = "veridox-dev-ecs-sg"
-    Environment = "dev"
-  }
-}
-
-# Prod ECS Security Group
-resource "aws_security_group" "prod_ecs" {
-  name        = "veridox-prod-ecs-sg"
-  description = "Allow traffic only from Prod ALB"
-  vpc_id      = var.vpc_id
-
-  tags = {
-    Name        = "veridox-prod-ecs-sg"
-    Environment = "prod"
-  }
-}
-
-# SSM interface endpoint security group
-resource "aws_security_group" "ssm_endpoint" {
-  name        = "veridox-ssm-endpoint-sg"
-  description = "Allow ECS tasks to reach the SSM interface endpoint"
-  vpc_id      = var.vpc_id
-
-  tags = {
-    Name = "veridox-ssm-endpoint-sg"
-  }
-}
-
-# Database Security Group
-resource "aws_security_group" "database" {
-  name        = "veridox-database-sg"
-  description = "Allow database access from ECS tasks"
-  vpc_id      = var.vpc_id
-
-  tags = {
-    Name = "veridox-database-sg"
-  }
-}
-
-# EFS Security Group
 resource "aws_security_group" "efs" {
-  name        = "veridox-efs-sg"
-  description = "Allow NFS access from ECS tasks"
+  name        = "${var.project_name}-efs-sg"
+  description = "EFS access from Veridox EC2 instances"
   vpc_id      = var.vpc_id
 
   tags = {
-    Name = "veridox-efs-sg"
+    Name = "${var.project_name}-efs-sg"
   }
 }
 
-# Allow HTTP traffic to Dev ALB
-resource "aws_vpc_security_group_ingress_rule" "dev_alb_http" {
-  for_each = toset(var.public_ingress_cidrs)
+resource "aws_security_group" "ssm_endpoint" {
+  name        = "${var.project_name}-ssm-endpoint-sg"
+  description = "SSM interface endpoint access"
+  vpc_id      = var.vpc_id
 
-  security_group_id = aws_security_group.dev_alb.id
-  cidr_ipv4         = each.value
+  tags = {
+    Name = "${var.project_name}-ssm-endpoint-sg"
+  }
+}
+
+# Internet users can access the ALB over HTTP.
+resource "aws_vpc_security_group_ingress_rule" "alb_http" {
+  security_group_id = aws_security_group.alb.id
+  cidr_ipv4         = "0.0.0.0/0"
   from_port         = 80
   to_port           = 80
   ip_protocol       = "tcp"
 }
 
-# Allow HTTPS traffic to Dev ALB
-resource "aws_vpc_security_group_ingress_rule" "dev_alb_https" {
-  for_each = toset(var.public_ingress_cidrs)
-
-  security_group_id = aws_security_group.dev_alb.id
-  cidr_ipv4         = each.value
-  from_port         = 443
-  to_port           = 443
-  ip_protocol       = "tcp"
-}
-
-# Allow HTTP traffic to Prod ALB
-resource "aws_vpc_security_group_ingress_rule" "prod_alb_http" {
-  for_each = toset(var.public_ingress_cidrs)
-
-  security_group_id = aws_security_group.prod_alb.id
-  cidr_ipv4         = each.value
-  from_port         = 80
-  to_port           = 80
-  ip_protocol       = "tcp"
-}
-
-# Allow HTTPS traffic to Prod ALB
-resource "aws_vpc_security_group_ingress_rule" "prod_alb_https" {
-  for_each = toset(var.public_ingress_cidrs)
-
-  security_group_id = aws_security_group.prod_alb.id
-  cidr_ipv4         = each.value
-  from_port         = 443
-  to_port           = 443
-  ip_protocol       = "tcp"
-}
-
-# Allow Dev ALB to communicate with Dev ECS
-resource "aws_vpc_security_group_ingress_rule" "dev_ecs_from_alb" {
-  security_group_id            = aws_security_group.dev_ecs.id
-  referenced_security_group_id = aws_security_group.dev_alb.id
-  from_port                    = var.app_port
-  to_port                      = var.app_port
+# Only the ALB can access the EC2 frontend on port 80.
+resource "aws_vpc_security_group_ingress_rule" "ec2_from_alb" {
+  security_group_id            = aws_security_group.ec2.id
+  referenced_security_group_id = aws_security_group.alb.id
+  from_port                    = 80
+  to_port                      = 80
   ip_protocol                  = "tcp"
 }
 
-# Allow Prod ALB to communicate with Prod ECS
-resource "aws_vpc_security_group_ingress_rule" "prod_ecs_from_alb" {
-  security_group_id            = aws_security_group.prod_ecs.id
-  referenced_security_group_id = aws_security_group.prod_alb.id
-  from_port                    = var.app_port
-  to_port                      = var.app_port
-  ip_protocol                  = "tcp"
-}
-
-# Allow Dev ALB to send traffic to Dev ECS
-resource "aws_vpc_security_group_egress_rule" "dev_alb_to_ecs" {
-  security_group_id            = aws_security_group.dev_alb.id
-  referenced_security_group_id = aws_security_group.dev_ecs.id
-  from_port                    = var.app_port
-  to_port                      = var.app_port
-  ip_protocol                  = "tcp"
-}
-
-# Allow Prod ALB to send traffic to Prod ECS
-resource "aws_vpc_security_group_egress_rule" "prod_alb_to_ecs" {
-  security_group_id            = aws_security_group.prod_alb.id
-  referenced_security_group_id = aws_security_group.prod_ecs.id
-  from_port                    = var.app_port
-  to_port                      = var.app_port
-  ip_protocol                  = "tcp"
-}
-
-# Allow Dev ECS to reach the database
-resource "aws_vpc_security_group_ingress_rule" "database_from_dev" {
-  security_group_id            = aws_security_group.database.id
-  referenced_security_group_id = aws_security_group.dev_ecs.id
-  from_port                    = var.db_port
-  to_port                      = var.db_port
-  ip_protocol                  = "tcp"
-}
-
-# Allow Prod ECS to reach the database
-resource "aws_vpc_security_group_ingress_rule" "database_from_prod" {
-  security_group_id            = aws_security_group.database.id
-  referenced_security_group_id = aws_security_group.prod_ecs.id
-  from_port                    = var.db_port
-  to_port                      = var.db_port
-  ip_protocol                  = "tcp"
-}
-
-# Allow Dev ECS to access EFS
-resource "aws_vpc_security_group_ingress_rule" "efs_from_dev" {
+# Only EC2 instances can mount EFS.
+resource "aws_vpc_security_group_ingress_rule" "efs_from_ec2" {
   security_group_id            = aws_security_group.efs.id
-  referenced_security_group_id = aws_security_group.dev_ecs.id
+  referenced_security_group_id = aws_security_group.ec2.id
   from_port                    = 2049
   to_port                      = 2049
   ip_protocol                  = "tcp"
 }
 
-# Allow Prod ECS to access EFS
-resource "aws_vpc_security_group_ingress_rule" "efs_from_prod" {
-  security_group_id            = aws_security_group.efs.id
-  referenced_security_group_id = aws_security_group.prod_ecs.id
-  from_port                    = 2049
-  to_port                      = 2049
-  ip_protocol                  = "tcp"
-}
-
-# Allow ECS outbound HTTPS for AWS services and external APIs
-resource "aws_vpc_security_group_egress_rule" "dev_ecs_https" {
-  security_group_id = aws_security_group.dev_ecs.id
-  cidr_ipv4         = "0.0.0.0/0"
-  from_port         = 443
-  to_port           = 443
-  ip_protocol       = "tcp"
-}
-
-resource "aws_vpc_security_group_egress_rule" "prod_ecs_https" {
-  security_group_id = aws_security_group.prod_ecs.id
-  cidr_ipv4         = "0.0.0.0/0"
-  from_port         = 443
-  to_port           = 443
-  ip_protocol       = "tcp"
-}
-
-# Allow ECS tasks to access the SSM interface endpoint over HTTPS
-resource "aws_vpc_security_group_ingress_rule" "ssm_endpoint_from_dev_ecs" {
+# EC2 instances can access the SSM endpoint over HTTPS.
+resource "aws_vpc_security_group_ingress_rule" "ssm_from_ec2" {
   security_group_id            = aws_security_group.ssm_endpoint.id
-  referenced_security_group_id = aws_security_group.dev_ecs.id
+  referenced_security_group_id = aws_security_group.ec2.id
   from_port                    = 443
   to_port                      = 443
   ip_protocol                  = "tcp"
 }
 
-resource "aws_vpc_security_group_ingress_rule" "ssm_endpoint_from_prod_ecs" {
-  security_group_id            = aws_security_group.ssm_endpoint.id
-  referenced_security_group_id = aws_security_group.prod_ecs.id
-  from_port                    = 443
-  to_port                      = 443
-  ip_protocol                  = "tcp"
-}
-
-# Allow ECS outbound traffic to MongoDB Atlas
-resource "aws_vpc_security_group_egress_rule" "dev_ecs_mongodb" {
-  security_group_id = aws_security_group.dev_ecs.id
+# Permit outbound connections from the ALB.
+resource "aws_vpc_security_group_egress_rule" "alb_outbound" {
+  security_group_id = aws_security_group.alb.id
   cidr_ipv4         = "0.0.0.0/0"
-  from_port         = 27017
-  to_port           = 27017
-  ip_protocol       = "tcp"
+  ip_protocol       = "-1"
 }
 
-resource "aws_vpc_security_group_egress_rule" "prod_ecs_mongodb" {
-  security_group_id = aws_security_group.prod_ecs.id
+# EC2 needs outbound access for ECR, Atlas, SSM and external APIs.
+resource "aws_vpc_security_group_egress_rule" "ec2_outbound" {
+  security_group_id = aws_security_group.ec2.id
   cidr_ipv4         = "0.0.0.0/0"
-  from_port         = 27017
-  to_port           = 27017
-  ip_protocol       = "tcp"
+  ip_protocol       = "-1"
 }
 
-# Allow ECS outbound traffic to the database
-resource "aws_vpc_security_group_egress_rule" "dev_ecs_to_database" {
-  security_group_id            = aws_security_group.dev_ecs.id
-  referenced_security_group_id = aws_security_group.database.id
-  from_port                    = var.db_port
-  to_port                      = var.db_port
-  ip_protocol                  = "tcp"
+# EFS mount traffic.
+resource "aws_vpc_security_group_egress_rule" "efs_outbound" {
+  security_group_id = aws_security_group.efs.id
+  cidr_ipv4         = var.vpc_cidr
+  ip_protocol       = "-1"
 }
 
-resource "aws_vpc_security_group_egress_rule" "prod_ecs_to_database" {
-  security_group_id            = aws_security_group.prod_ecs.id
-  referenced_security_group_id = aws_security_group.database.id
-  from_port                    = var.db_port
-  to_port                      = var.db_port
-  ip_protocol                  = "tcp"
-}
-
-# Allow ECS outbound traffic to EFS
-resource "aws_vpc_security_group_egress_rule" "dev_ecs_to_efs" {
-  security_group_id            = aws_security_group.dev_ecs.id
-  referenced_security_group_id = aws_security_group.efs.id
-  from_port                    = 2049
-  to_port                      = 2049
-  ip_protocol                  = "tcp"
-}
-
-resource "aws_vpc_security_group_egress_rule" "prod_ecs_to_efs" {
-  security_group_id            = aws_security_group.prod_ecs.id
-  referenced_security_group_id = aws_security_group.efs.id
-  from_port                    = 2049
-  to_port                      = 2049
-  ip_protocol                  = "tcp"
-}
-
-# Allow database instance to reach AWS services for patching
-resource "aws_vpc_security_group_egress_rule" "database_https" {
-  security_group_id = aws_security_group.database.id
-  cidr_ipv4         = "0.0.0.0/0"
-  from_port         = 443
-  to_port           = 443
-  ip_protocol       = "tcp"
+resource "aws_vpc_security_group_egress_rule" "ssm_outbound" {
+  security_group_id = aws_security_group.ssm_endpoint.id
+  cidr_ipv4         = var.vpc_cidr
+  ip_protocol       = "-1"
 }
