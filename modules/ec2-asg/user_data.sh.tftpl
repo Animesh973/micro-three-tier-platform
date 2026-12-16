@@ -100,10 +100,10 @@ write_env "EMAIL_SENDER" "$(get_optional_parameter email_sender)"
 write_env "EMAIL_SENDER_NAME" "$(get_optional_parameter email_sender_name)"
 
 # Create the production Compose file.
-cat > /opt/veridox/docker-compose.yml <<'YAML'
+cat > /opt/veridox/docker-compose.ec2.yml <<'YAML'
 services:
   backend:
-    image: $${REPOSITORY_URL}:$${IMAGE_TAG}-backend
+    image: $${REPOSITORY_URL}:backend-$${IMAGE_TAG}
     container_name: veridox-backend
     restart: unless-stopped
     env_file:
@@ -116,7 +116,7 @@ services:
       - veridox
 
   frontend:
-    image: $${REPOSITORY_URL}:$${IMAGE_TAG}-frontend
+    image: $${REPOSITORY_URL}:frontend-$${IMAGE_TAG}
     container_name: veridox-frontend
     restart: unless-stopped
     ports:
