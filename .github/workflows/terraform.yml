@@ -270,12 +270,12 @@ jobs:
       - name: Dispatch DEV application workflow
         env:
           APPLICATION_REPOSITORY: ${{ vars.APPLICATION_REPOSITORY }}
-          APPLICATION_DISPATCH_TOKEN: ${{ secrets.APPLICATION_DISPATCH_TOKEN }}
+          APPLICATION_DISPATCH_TOKEN: ${{ secrets.APPLICATION_DISPATCH_TOKENS }}
         run: |
           test -n "$APPLICATION_REPOSITORY"
           test -n "$APPLICATION_DISPATCH_TOKEN"
 
-          payload="$(
+          payload="$("
             jq -n \
               --arg environment "dev" \
               '{event_type:"platform-ready", client_payload:{environment:$environment}}'
@@ -299,7 +299,7 @@ jobs:
       - name: Dispatch PROD application workflow
         env:
           APPLICATION_REPOSITORY: ${{ vars.APPLICATION_REPOSITORY }}
-          APPLICATION_DISPATCH_TOKEN: ${{ secrets.APPLICATION_DISPATCH_TOKEN }}
+          APPLICATION_DISPATCH_TOKEN: ${{ secrets.APPLICATION_DISPATCH_TOKENS }}
         run: |
           test -n "$APPLICATION_REPOSITORY"
           test -n "$APPLICATION_DISPATCH_TOKEN"
