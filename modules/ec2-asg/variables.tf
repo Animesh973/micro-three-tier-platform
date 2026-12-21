@@ -11,6 +11,22 @@ variable "environment" {
   type = string
 }
 
+variable "service" {
+  description = "Application service launched by this Auto Scaling Group"
+  type        = string
+
+  validation {
+    condition     = contains(["frontend", "backend"], var.service)
+    error_message = "service must be either frontend or backend."
+  }
+}
+
+variable "backend_upstream" {
+  description = "Internal backend load balancer host:port used by the frontend"
+  type        = string
+  default     = ""
+}
+
 variable "private_subnet_ids" {
   type = list(string)
 }
@@ -29,6 +45,17 @@ variable "target_group_arn" {
 
 variable "efs_file_system_id" {
   type = string
+}
+
+variable "efs_access_point_id" {
+  type    = string
+  default = ""
+}
+
+variable "otp_topic_arn" {
+  description = "Stable SNS topic ARN used by the backend for OTP delivery"
+  type        = string
+  default     = ""
 }
 
 variable "repository_url" {

@@ -1,7 +1,3 @@
-locals {
-  environments = toset(["dev", "prod"])
-}
-
 resource "aws_efs_file_system" "this" {
   encrypted        = true
   performance_mode = "generalPurpose"
@@ -25,8 +21,6 @@ resource "aws_efs_mount_target" "this" {
 }
 
 resource "aws_efs_access_point" "app" {
-  for_each = local.environments
-
   file_system_id = aws_efs_file_system.this.id
 
   posix_user {
@@ -35,7 +29,7 @@ resource "aws_efs_access_point" "app" {
   }
 
   root_directory {
-    path = "/${each.key}"
+    path = "/${var.environment}"
 
     creation_info {
       owner_uid   = 1000
@@ -45,8 +39,8 @@ resource "aws_efs_access_point" "app" {
   }
 
   tags = {
-    Name        = "${var.project_name}-${each.key}-efs-access-point"
-    Environment = each.key
+    Name        = "${var.project_name}-efs-access-point"
+    Environment = var.environment
   }
 }
 

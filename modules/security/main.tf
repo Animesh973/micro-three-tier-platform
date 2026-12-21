@@ -1,27 +1,46 @@
-
-resource "aws_security_group" "alb" {
-  name        = "${var.project_name}-alb-sg"
-  description = "Public access to Veridox ALB"
+resource "aws_security_group" "public_alb" {
+  name        = "${var.project_name}-public-alb-sg"
+  description = "Public access to the Veridox frontend ALB"
   vpc_id      = var.vpc_id
 
   tags = {
-    Name = "${var.project_name}-alb-sg"
+    Name = "${var.project_name}-public-alb-sg"
   }
 }
 
-resource "aws_security_group" "ec2" {
-  name        = "${var.project_name}-ec2-sg"
-  description = "Veridox EC2 application instances"
+resource "aws_security_group" "internal_alb" {
+  name        = "${var.project_name}-internal-alb-sg"
+  description = "Frontend instances can access the backend ALB"
   vpc_id      = var.vpc_id
 
   tags = {
-    Name = "${var.project_name}-ec2-sg"
+    Name = "${var.project_name}-internal-alb-sg"
+  }
+}
+
+resource "aws_security_group" "frontend_ec2" {
+  name        = "${var.project_name}-frontend-ec2-sg"
+  description = "Frontend instances accept traffic only from the public ALB"
+  vpc_id      = var.vpc_id
+
+  tags = {
+    Name = "${var.project_name}-frontend-ec2-sg"
+  }
+}
+
+resource "aws_security_group" "backend_ec2" {
+  name        = "${var.project_name}-backend-ec2-sg"
+  description = "Backend instances accept traffic only from the internal ALB"
+  vpc_id      = var.vpc_id
+
+  tags = {
+    Name = "${var.project_name}-backend-ec2-sg"
   }
 }
 
 resource "aws_security_group" "efs" {
   name        = "${var.project_name}-efs-sg"
-  description = "EFS access from Veridox EC2 instances"
+  description = "EFS access from Veridox backend instances"
   vpc_id      = var.vpc_id
 
   tags = {
@@ -39,57 +58,86 @@ resource "aws_security_group" "ssm_endpoint" {
   }
 }
 
-# Internet users can access the ALB over HTTP.
-resource "aws_vpc_security_group_ingress_rule" "alb_http" {
-  security_group_id = aws_security_group.alb.id
+resource "aws_vpc_security_group_ingress_rule" "public_alb_http" {
+  security_group_id = aws_security_group.public_alb.id
   cidr_ipv4         = "0.0.0.0/0"
   from_port         = 80
   to_port           = 80
   ip_protocol       = "tcp"
 }
 
-# Only the ALB can access the EC2 frontend on port 80.
-resource "aws_vpc_security_group_ingress_rule" "ec2_from_alb" {
-  security_group_id            = aws_security_group.ec2.id
-  referenced_security_group_id = aws_security_group.alb.id
+resource "aws_vpc_security_group_ingress_rule" "internal_alb_backend" {
+  security_group_id            = aws_security_group.internal_alb.id
+  referenced_security_group_id = aws_security_group.frontend_ec2.id
+  from_port                    = 8081
+  to_port                      = 8081
+  ip_protocol                  = "tcp"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "frontend_from_public_alb" {
+  security_group_id            = aws_security_group.frontend_ec2.id
+  referenced_security_group_id = aws_security_group.public_alb.id
   from_port                    = 80
   to_port                      = 80
   ip_protocol                  = "tcp"
 }
 
-# Only EC2 instances can mount EFS.
-resource "aws_vpc_security_group_ingress_rule" "efs_from_ec2" {
+resource "aws_vpc_security_group_ingress_rule" "backend_from_internal_alb" {
+  security_group_id            = aws_security_group.backend_ec2.id
+  referenced_security_group_id = aws_security_group.internal_alb.id
+  from_port                    = 8081
+  to_port                      = 8081
+  ip_protocol                  = "tcp"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "efs_from_backend" {
   security_group_id            = aws_security_group.efs.id
-  referenced_security_group_id = aws_security_group.ec2.id
+  referenced_security_group_id = aws_security_group.backend_ec2.id
   from_port                    = 2049
   to_port                      = 2049
   ip_protocol                  = "tcp"
 }
 
-# EC2 instances can access the SSM endpoint over HTTPS.
-resource "aws_vpc_security_group_ingress_rule" "ssm_from_ec2" {
+resource "aws_vpc_security_group_ingress_rule" "ssm_from_frontend" {
   security_group_id            = aws_security_group.ssm_endpoint.id
-  referenced_security_group_id = aws_security_group.ec2.id
+  referenced_security_group_id = aws_security_group.frontend_ec2.id
   from_port                    = 443
   to_port                      = 443
   ip_protocol                  = "tcp"
 }
 
-# Permit outbound connections from the ALB.
-resource "aws_vpc_security_group_egress_rule" "alb_outbound" {
-  security_group_id = aws_security_group.alb.id
+resource "aws_vpc_security_group_ingress_rule" "ssm_from_backend" {
+  security_group_id            = aws_security_group.ssm_endpoint.id
+  referenced_security_group_id = aws_security_group.backend_ec2.id
+  from_port                    = 443
+  to_port                      = 443
+  ip_protocol                  = "tcp"
+}
+
+resource "aws_vpc_security_group_egress_rule" "public_alb_outbound" {
+  security_group_id = aws_security_group.public_alb.id
   cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "-1"
 }
 
-# EC2 needs outbound access for ECR, Atlas, SSM and external APIs.
-resource "aws_vpc_security_group_egress_rule" "ec2_outbound" {
-  security_group_id = aws_security_group.ec2.id
+resource "aws_vpc_security_group_egress_rule" "internal_alb_outbound" {
+  security_group_id = aws_security_group.internal_alb.id
   cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "-1"
 }
 
-# EFS mount traffic.
+resource "aws_vpc_security_group_egress_rule" "frontend_outbound" {
+  security_group_id = aws_security_group.frontend_ec2.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "-1"
+}
+
+resource "aws_vpc_security_group_egress_rule" "backend_outbound" {
+  security_group_id = aws_security_group.backend_ec2.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "-1"
+}
+
 resource "aws_vpc_security_group_egress_rule" "efs_outbound" {
   security_group_id = aws_security_group.efs.id
   cidr_ipv4         = var.vpc_cidr

@@ -1,8 +1,12 @@
 
-output "instance_profile_name" {
-  value = aws_iam_instance_profile.ec2.name
+output "frontend_instance_profile_name" {
+  value = aws_iam_instance_profile.frontend.name
+}
+
+output "backend_instance_profile_name" {
+  value = aws_iam_instance_profile.backend.name
 }
 
 output "ec2_role_arn" {
-  value = aws_iam_role.ec2.arn
+  value = aws_iam_role.backend.arn
 }

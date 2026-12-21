@@ -3,9 +3,9 @@ provider "aws" {
 
   default_tags {
     tags = {
-      Project     = "ECS-Fargate-Project"
+      Project     = var.project_name
       ManagedBy   = "Terraform"
-      Environment = "Shared"
+      Environment = var.environment
     }
   }
 }

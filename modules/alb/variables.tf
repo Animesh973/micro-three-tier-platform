@@ -1,4 +1,3 @@
-
 variable "project_name" {
   type = string
 }
@@ -11,6 +10,14 @@ variable "public_subnet_ids" {
   type = list(string)
 }
 
-variable "alb_sg_id" {
+variable "private_subnet_ids" {
+  type = list(string)
+}
+
+variable "public_alb_sg_id" {
+  type = string
+}
+
+variable "internal_alb_sg_id" {
   type = string
 }

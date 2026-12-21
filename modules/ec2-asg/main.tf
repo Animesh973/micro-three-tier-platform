@@ -20,7 +20,7 @@ data "aws_ami" "ubuntu" {
 }
 
 resource "aws_launch_template" "app" {
-  name_prefix   = "${var.project_name}-launch-"
+  name_prefix   = "${var.project_name}-${var.service}-launch-"
   image_id      = data.aws_ami.ubuntu.id
   instance_type = var.instance_type
 
@@ -39,12 +39,16 @@ resource "aws_launch_template" "app" {
   user_data = base64encode(templatefile(
     "${path.module}/user_data.sh.tftpl",
     {
-      aws_region         = var.aws_region
-      environment        = var.environment
-      project_name       = var.project_name
-      efs_file_system_id = var.efs_file_system_id
-      repository_url     = var.repository_url
-      image_tag          = var.image_tag
+      aws_region          = var.aws_region
+      environment         = var.environment
+      project_name        = var.project_name
+      service             = var.service
+      backend_upstream    = var.backend_upstream
+      efs_file_system_id  = var.efs_file_system_id
+      efs_access_point_id = var.efs_access_point_id
+      sns_otp_topic_arn   = var.otp_topic_arn
+      repository_url      = var.repository_url
+      image_tag           = var.image_tag
     }
   ))
 
@@ -52,10 +56,11 @@ resource "aws_launch_template" "app" {
     resource_type = "instance"
 
     tags = {
-      Name        = "${var.project_name}-${var.environment}-ec2"
+      Name        = "${var.project_name}-${var.service}-ec2"
       Project     = var.project_name
-      PatchGroup  = "${var.project_name}-patch-group"
+      PatchGroup  = "${var.project_name}-${var.service}-patch-group"
       Environment = var.environment
+      Service     = var.service
     }
   }
 
@@ -65,7 +70,7 @@ resource "aws_launch_template" "app" {
 }
 
 resource "aws_autoscaling_group" "app" {
-  name                = "${var.project_name}-${var.environment}-asg"
+  name                = "${var.project_name}-${var.service}-asg"
   min_size            = var.min_size
   max_size            = var.max_size
   desired_capacity    = var.desired_capacity
@@ -74,7 +79,7 @@ resource "aws_autoscaling_group" "app" {
   target_group_arns = [var.target_group_arn]
 
   health_check_type         = "ELB"
-  health_check_grace_period = 900
+  health_check_grace_period = 1800
 
   launch_template {
     id      = aws_launch_template.app.id
@@ -83,13 +88,19 @@ resource "aws_autoscaling_group" "app" {
 
   tag {
     key                 = "Name"
-    value               = "${var.project_name}-${var.environment}-ec2"
+    value               = "${var.project_name}-${var.service}-ec2"
     propagate_at_launch = true
   }
 
   tag {
     key                 = "PatchGroup"
-    value               = "${var.project_name}-patch-group"
+    value               = "${var.project_name}-${var.service}-patch-group"
+    propagate_at_launch = true
+  }
+
+  tag {
+    key                 = "Service"
+    value               = var.service
     propagate_at_launch = true
   }
 
@@ -103,7 +114,8 @@ resource "aws_autoscaling_group" "app" {
     strategy = "Rolling"
 
     preferences {
-      min_healthy_percentage = 50
+      min_healthy_percentage = 100
+      max_healthy_percentage = 150
       instance_warmup        = 600
     }
   }
@@ -114,7 +126,7 @@ resource "aws_autoscaling_group" "app" {
 }
 
 resource "aws_autoscaling_policy" "cpu" {
-  name                   = "${var.project_name}-cpu-scaling"
+  name                   = "${var.project_name}-${var.service}-cpu-scaling"
   autoscaling_group_name = aws_autoscaling_group.app.name
   policy_type            = "TargetTrackingScaling"
 

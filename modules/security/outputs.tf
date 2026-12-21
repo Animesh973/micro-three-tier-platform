@@ -1,10 +1,17 @@
-
-output "alb_sg_id" {
-  value = aws_security_group.alb.id
+output "public_alb_sg_id" {
+  value = aws_security_group.public_alb.id
 }
 
-output "ec2_sg_id" {
-  value = aws_security_group.ec2.id
+output "internal_alb_sg_id" {
+  value = aws_security_group.internal_alb.id
+}
+
+output "frontend_ec2_sg_id" {
+  value = aws_security_group.frontend_ec2.id
+}
+
+output "backend_ec2_sg_id" {
+  value = aws_security_group.backend_ec2.id
 }
 
 output "efs_sg_id" {

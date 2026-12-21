@@ -27,6 +27,14 @@ on:
           - dev
           - prod
         default: dev
+      confirm_destroy:
+        description: Select DESTROY to confirm a Terraform teardown
+        required: true
+        type: choice
+        options:
+          - NO
+          - DESTROY
+        default: NO
 
 permissions:
   contents: read
@@ -67,6 +75,9 @@ jobs:
 
       - name: Terraform Init
         run: terraform init -input=false
+
+      - name: Select DEV workspace
+        run: terraform workspace select dev || terraform workspace new dev
 
       - name: Terraform Validate
         run: terraform validate
@@ -112,6 +123,9 @@ jobs:
       - name: Terraform Init
         run: terraform init -input=false
 
+      - name: Select DEV workspace
+        run: terraform workspace select dev
+
       - name: Download Dev plan
         uses: actions/download-artifact@v4
         with:
@@ -123,7 +137,12 @@ jobs:
   plan-prod:
     name: Plan PROD
     needs: apply-dev
-    if: always() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'apply' && github.event.inputs.environment == 'prod'))
+    if: >-
+      always() &&
+      (
+        (github.event_name == 'push' && needs.apply-dev.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'apply' && github.event.inputs.environment == 'prod')
+      )
     runs-on: ubuntu-latest
 
     defaults:
@@ -146,6 +165,9 @@ jobs:
 
       - name: Terraform Init
         run: terraform init -input=false
+
+      - name: Select PROD workspace
+        run: terraform workspace select prod || terraform workspace new prod
 
       - name: Plan Prod
         run: |
@@ -188,6 +210,9 @@ jobs:
       - name: Terraform Init
         run: terraform init -input=false
 
+      - name: Select PROD workspace
+        run: terraform workspace select prod
+
       - name: Download Prod plan
         uses: actions/download-artifact@v4
         with:
@@ -198,7 +223,7 @@ jobs:
 
   destroy-dev:
     name: Destroy DEV
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'destroy' && github.event.inputs.environment == 'dev'
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'destroy' && github.event.inputs.environment == 'dev' && github.event.inputs.confirm_destroy == 'DESTROY'
     environment: dev
     runs-on: ubuntu-latest
 
@@ -223,14 +248,24 @@ jobs:
       - name: Terraform Init
         run: terraform init -input=false
 
-      - name: Destroy Dev
+      - name: Select DEV workspace and verify state
         run: |
-          terraform destroy -input=false -auto-approve \
-            -var-file="environments/dev.tfvars"
+          terraform workspace select dev
+          test -n "$(terraform state list)"
+
+      - name: Plan and show DEV teardown
+        run: |
+          terraform plan -destroy -input=false -no-color \
+            -var-file="environments/dev.tfvars" \
+            -out="tfplan-destroy-dev"
+          terraform show -no-color "tfplan-destroy-dev"
+
+      - name: Destroy DEV resources
+        run: terraform apply -input=false -auto-approve "tfplan-destroy-dev"
 
   destroy-prod:
     name: Destroy PROD
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'destroy' && github.event.inputs.environment == 'prod'
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'destroy' && github.event.inputs.environment == 'prod' && github.event.inputs.confirm_destroy == 'DESTROY'
     environment: prod
     runs-on: ubuntu-latest
 
@@ -255,18 +290,65 @@ jobs:
       - name: Terraform Init
         run: terraform init -input=false
 
-      - name: Destroy Prod
+      - name: Select PROD workspace and verify state
         run: |
-          terraform destroy -input=false -auto-approve \
-            -var-file="environments/prod.tfvars"
+          terraform workspace select prod
+          test -n "$(terraform state list)"
+
+      - name: Plan and show PROD teardown
+        run: |
+          terraform plan -destroy -input=false -no-color \
+            -var-file="environments/prod.tfvars" \
+            -out="tfplan-destroy-prod"
+          terraform show -no-color "tfplan-destroy-prod"
+
+      - name: Destroy PROD resources
+        run: terraform apply -input=false -auto-approve "tfplan-destroy-prod"
 
   dispatch-app-dev:
     name: Trigger DEV application pipeline
-    needs: apply-dev
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'apply' && github.event.inputs.environment == 'dev')
+    needs: [apply-dev, apply-prod]
+    if: >-
+      always() &&
+      (
+        (github.event_name == 'push' && needs.apply-dev.result == 'success' && needs.apply-prod.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'apply' && github.event.inputs.environment == 'dev' && needs.apply-dev.result == 'success')
+      )
     runs-on: ubuntu-latest
 
+    defaults:
+      run:
+        working-directory: .
+
     steps:
+      - name: Checkout platform repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Terraform Init
+        run: terraform init -input=false
+
+      - name: Select DEV workspace
+        run: terraform workspace select dev
+
+      - name: Read DEV deployment outputs
+        run: |
+          {
+            echo "ECR_REPOSITORY_URL=$(terraform output -raw ecr_repository_url)"
+            echo "IMAGE_TAG=$(terraform output -raw image_tag)"
+            echo "FRONTEND_ASG_NAME=$(terraform output -raw frontend_autoscaling_group_name)"
+            echo "BACKEND_ASG_NAME=$(terraform output -raw backend_autoscaling_group_name)"
+          } >> "$GITHUB_ENV"
+
       - name: Dispatch DEV application workflow
         env:
           APPLICATION_REPOSITORY: ${{ vars.APPLICATION_REPOSITORY }}
@@ -278,7 +360,11 @@ jobs:
           payload="$(
             jq -n \
               --arg environment "dev" \
-              '{event_type:"platform-ready", client_payload:{environment:$environment}}'
+              --arg ecr_repository_url "$ECR_REPOSITORY_URL" \
+              --arg image_tag "$IMAGE_TAG" \
+              --arg frontend_asg_name "$FRONTEND_ASG_NAME" \
+              --arg backend_asg_name "$BACKEND_ASG_NAME" \
+              '{event_type:"platform-ready", client_payload:{environment:$environment, ecr_repository_url:$ecr_repository_url, image_tag:$image_tag, frontend_asg_name:$frontend_asg_name, backend_asg_name:$backend_asg_name}}'
           )"
 
           curl --fail-with-body \
@@ -291,11 +377,48 @@ jobs:
 
   dispatch-app-prod:
     name: Trigger PROD application pipeline
-    needs: apply-prod
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'apply' && github.event.inputs.environment == 'prod')
+    needs: [apply-dev, apply-prod]
+    if: >-
+      always() &&
+      (
+        (github.event_name == 'push' && needs.apply-dev.result == 'success' && needs.apply-prod.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'apply' && github.event.inputs.environment == 'prod' && needs.apply-prod.result == 'success')
+      )
     runs-on: ubuntu-latest
 
+    defaults:
+      run:
+        working-directory: .
+
     steps:
+      - name: Checkout platform repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Terraform Init
+        run: terraform init -input=false
+
+      - name: Select PROD workspace
+        run: terraform workspace select prod
+
+      - name: Read PROD deployment outputs
+        run: |
+          {
+            echo "ECR_REPOSITORY_URL=$(terraform output -raw ecr_repository_url)"
+            echo "IMAGE_TAG=$(terraform output -raw image_tag)"
+            echo "FRONTEND_ASG_NAME=$(terraform output -raw frontend_autoscaling_group_name)"
+            echo "BACKEND_ASG_NAME=$(terraform output -raw backend_autoscaling_group_name)"
+          } >> "$GITHUB_ENV"
+
       - name: Dispatch PROD application workflow
         env:
           APPLICATION_REPOSITORY: ${{ vars.APPLICATION_REPOSITORY }}
@@ -307,7 +430,11 @@ jobs:
           payload="$(
             jq -n \
               --arg environment "prod" \
-              '{event_type:"platform-ready", client_payload:{environment:$environment}}'
+              --arg ecr_repository_url "$ECR_REPOSITORY_URL" \
+              --arg image_tag "$IMAGE_TAG" \
+              --arg frontend_asg_name "$FRONTEND_ASG_NAME" \
+              --arg backend_asg_name "$BACKEND_ASG_NAME" \
+              '{event_type:"platform-ready", client_payload:{environment:$environment, ecr_repository_url:$ecr_repository_url, image_tag:$image_tag, frontend_asg_name:$frontend_asg_name, backend_asg_name:$backend_asg_name}}'
           )"
 
           curl --fail-with-body \

@@ -3,6 +3,11 @@ variable "project_name" {
   type        = string
 }
 
+variable "environment" {
+  description = "Environment name used for the EFS access point"
+  type        = string
+}
+
 variable "private_subnet_ids" {
   description = "Private subnet IDs for EFS mount targets"
   type        = list(string)
