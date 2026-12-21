@@ -18,12 +18,12 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y docker.io curl unzip
 
-aws_cli_install_dir="$(mktemp -d)"
-trap 'rm -rf "$${aws_cli_install_dir}"' EXIT
+bootstrap_tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$${bootstrap_tmp_dir}"' EXIT
 curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" \
-  -o "$${aws_cli_install_dir}/awscliv2.zip"
-unzip -q "$${aws_cli_install_dir}/awscliv2.zip" -d "$${aws_cli_install_dir}"
-"$${aws_cli_install_dir}/aws/install" \
+  -o "$${bootstrap_tmp_dir}/awscliv2.zip"
+unzip -q "$${bootstrap_tmp_dir}/awscliv2.zip" -d "$${bootstrap_tmp_dir}"
+"$${bootstrap_tmp_dir}/aws/install" \
   --bin-dir /usr/local/bin \
   --install-dir /usr/local/aws-cli
 aws --version
@@ -34,7 +34,12 @@ systemctl start docker
 mkdir -p /opt/veridox
 
 if [ "$${SERVICE}" = "backend" ]; then
-  apt-get install -y git binutils nfs-common build-essential cargo libssl-dev pkg-config
+  apt-get install -y git binutils nfs-common build-essential libssl-dev pkg-config
+  curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
+    -o "$${bootstrap_tmp_dir}/rustup-init.sh"
+  sh "$${bootstrap_tmp_dir}/rustup-init.sh" -y --profile minimal --default-toolchain stable --no-modify-path
+  export PATH="$${HOME}/.cargo/bin:$${PATH}"
+  cargo --version
 
   mkdir -p /mnt/veridox/pdfs
   cd /tmp
