@@ -37,8 +37,10 @@ if [ "$${SERVICE}" = "backend" ]; then
   apt-get install -y git binutils nfs-common build-essential libssl-dev pkg-config
   curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
     -o "$${bootstrap_tmp_dir}/rustup-init.sh"
+  export CARGO_HOME=/root/.cargo
+  export RUSTUP_HOME=/root/.rustup
   sh "$${bootstrap_tmp_dir}/rustup-init.sh" -y --profile minimal --default-toolchain stable --no-modify-path
-  export PATH="$${HOME}/.cargo/bin:$${PATH}"
+  export PATH="$${CARGO_HOME}/bin:$${PATH}"
   cargo --version
 
   mkdir -p /mnt/veridox/pdfs
