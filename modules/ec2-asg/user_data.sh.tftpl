@@ -34,7 +34,7 @@ systemctl start docker
 mkdir -p /opt/veridox
 
 if [ "$${SERVICE}" = "backend" ]; then
-  apt-get install -y git binutils nfs-common build-essential libssl-dev pkg-config
+  apt-get install -y git binutils nfs-common build-essential libssl-dev pkg-config cmake
   curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
     -o "$${bootstrap_tmp_dir}/rustup-init.sh"
   export CARGO_HOME=/root/.cargo
