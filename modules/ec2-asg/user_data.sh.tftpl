@@ -34,7 +34,7 @@ systemctl start docker
 mkdir -p /opt/veridox
 
 if [ "$${SERVICE}" = "backend" ]; then
-  apt-get install -y git binutils nfs-common
+  apt-get install -y git binutils nfs-common build-essential cargo libssl-dev pkg-config
 
   mkdir -p /mnt/veridox/pdfs
   cd /tmp
