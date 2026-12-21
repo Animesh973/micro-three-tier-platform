@@ -139,10 +139,9 @@ jobs:
     needs: apply-dev
     if: >-
       always() &&
-      (
-        (github.event_name == 'push' && needs.apply-dev.result == 'success') ||
-        (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'apply' && github.event.inputs.environment == 'prod')
-      )
+      github.event_name == 'workflow_dispatch' &&
+      github.event.inputs.action == 'apply' &&
+      github.event.inputs.environment == 'prod'
     runs-on: ubuntu-latest
 
     defaults:
@@ -185,7 +184,7 @@ jobs:
   apply-prod:
     name: Apply PROD
     needs: plan-prod
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'apply' && github.event.inputs.environment == 'prod')
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'apply' && github.event.inputs.environment == 'prod'
     environment: prod
     runs-on: ubuntu-latest
 
@@ -311,7 +310,7 @@ jobs:
     if: >-
       always() &&
       (
-        (github.event_name == 'push' && needs.apply-dev.result == 'success' && needs.apply-prod.result == 'success') ||
+        (github.event_name == 'push' && needs.apply-dev.result == 'success') ||
         (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'apply' && github.event.inputs.environment == 'dev' && needs.apply-dev.result == 'success')
       )
     runs-on: ubuntu-latest
@@ -380,10 +379,10 @@ jobs:
     needs: [apply-dev, apply-prod]
     if: >-
       always() &&
-      (
-        (github.event_name == 'push' && needs.apply-dev.result == 'success' && needs.apply-prod.result == 'success') ||
-        (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'apply' && github.event.inputs.environment == 'prod' && needs.apply-prod.result == 'success')
-      )
+      github.event_name == 'workflow_dispatch' &&
+      github.event.inputs.action == 'apply' &&
+      github.event.inputs.environment == 'prod' &&
+      needs.apply-prod.result == 'success'
     runs-on: ubuntu-latest
 
     defaults:

@@ -25,6 +25,6 @@ alert_email = "animeshj425@gmail.com"
 
 image_tag        = "dev"
 instance_type    = "t3.small"
-desired_capacity = 2
-min_size         = 2
-max_size         = 4
+desired_capacity = 1
+min_size         = 1
+max_size         = 3
