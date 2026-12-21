@@ -74,7 +74,3 @@ variable "max_size" {
   type    = number
   default = 4
 }
-variable "otp_topic_arn" {
-  description = "ARN of the SNS topic used for OTP delivery."
-  type        = string
-}
