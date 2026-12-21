@@ -16,7 +16,17 @@ IMAGE_TAG="${image_tag}"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y docker.io awscli curl
+apt-get install -y docker.io curl unzip
+
+aws_cli_install_dir="$(mktemp -d)"
+trap 'rm -rf "$${aws_cli_install_dir}"' EXIT
+curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" \
+  -o "$${aws_cli_install_dir}/awscliv2.zip"
+unzip -q "$${aws_cli_install_dir}/awscliv2.zip" -d "$${aws_cli_install_dir}"
+"$${aws_cli_install_dir}/aws/install" \
+  --bin-dir /usr/local/bin \
+  --install-dir /usr/local/aws-cli
+aws --version
 
 systemctl enable docker
 systemctl start docker
