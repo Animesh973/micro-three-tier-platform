@@ -1,25 +1,20 @@
-
-resource "aws_ssm_patch_baseline" "amazon_linux" {
-  name             = "${var.project_name}-ubuntu-patch-baseline"
-  description      = "Approved security patches for Ubuntu 24.04 managed nodes"
+resource "aws_ssm_patch_baseline" "ubuntu" {
+  name             = "${var.project_name}-${var.environment}-ubuntu-patch-baseline"
   operating_system = "UBUNTU"
-
-  approved_patches_compliance_level    = "CRITICAL"
-  approved_patches_enable_non_security = false
 
   approval_rule {
     approve_after_days = 7
-    compliance_level   = "CRITICAL"
-
-    patch_filter {
-      key    = "CLASSIFICATION"
-      values = ["Security"]
-    }
+    compliance_level   = "HIGH"
 
     patch_filter {
       key    = "PRODUCT"
-      values = ["UbuntuServer24.04"]
+      values = ["Ubuntu24.04"]
     }
+  }
+
+  tags = {
+    Name        = "${var.project_name}-${var.environment}-ubuntu-patch-baseline"
+    Environment = var.environment
   }
 }
 

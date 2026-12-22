@@ -23,20 +23,26 @@ resource "aws_dynamodb_table" "users" {
     type = "S"
   }
 
-  # Username lookup, case-insensitive when the
-  # application stores usernameLower in lowercase.
+  # Username lookup
   global_secondary_index {
     name            = "username-index"
-    hash_key        = "usernameLower"
     projection_type = "ALL"
+
+    key_schema {
+      attribute_name = "usernameLower"
+      key_type       = "HASH"
+    }
   }
 
-  # Email lookup, case-insensitive when the
-  # application stores emailLower in lowercase.
+  # Email lookup
   global_secondary_index {
     name            = "email-index"
-    hash_key        = "emailLower"
     projection_type = "ALL"
+
+    key_schema {
+      attribute_name = "emailLower"
+      key_type       = "HASH"
+    }
   }
 
   point_in_time_recovery {
@@ -82,13 +88,20 @@ resource "aws_dynamodb_table" "contracts" {
     type = "S"
   }
 
-  # Supports listing contracts belonging to a user,
-  # ordered by uploadDate.
+  # User contract lookup, ordered by upload date
   global_secondary_index {
     name            = "owner-upload-date-index"
-    hash_key        = "ownerUsername"
-    range_key       = "uploadDate"
     projection_type = "ALL"
+
+    key_schema {
+      attribute_name = "ownerUsername"
+      key_type       = "HASH"
+    }
+
+    key_schema {
+      attribute_name = "uploadDate"
+      key_type       = "RANGE"
+    }
   }
 
   point_in_time_recovery {
@@ -108,6 +121,11 @@ resource "aws_dynamodb_table" "contracts" {
     ManagedBy   = "Terraform"
   }
 }
+
+
+# --------------------------------------------------
+# RATE LIMITS TABLE
+# --------------------------------------------------
 
 resource "aws_dynamodb_table" "rate_limits" {
   name         = "${var.project_name}-rate-limits"
