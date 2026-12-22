@@ -30,5 +30,5 @@ min_size            = 1
 max_size            = 3
 pdf_bucket_name     = "veridox-dev-pdf-storage-272037674678"
 backend_private_dns = "backend.veridox.internal"
-key_pair_name    = "devops-key"
-ssh_allowed_cidr = "115.246.57.124/32"
+key_pair_name       = "devops-key"
+ssh_allowed_cidr    = "115.246.57.124/32"
