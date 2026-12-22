@@ -84,8 +84,8 @@ module "alb" {
   internal_alb_sg_id = module.security.internal_alb_sg_id
 }
 module "patch_management" {
-  source = "./modules/patch-management"
-  environment = var.environment
+  source       = "./modules/patch-management"
+  environment  = var.environment
   project_name = local.deployment_name
 }
 module "frontend_asg" {
