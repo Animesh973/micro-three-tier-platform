@@ -45,6 +45,7 @@ concurrency:
 
 env:
   AWS_REGION: ap-southeast-2
+  APPLICATION_REPOSITORY: ${{ vars.APPLICATION_REPOSITORY }}
 
 jobs:
   plan-dev:
@@ -320,6 +321,17 @@ jobs:
         working-directory: .
 
     steps:
+      - name: Validate application repository
+        shell: bash
+        run: |
+         echo "Checking application repository..."
+         echo "Repository: $APPLICATION_REPOSITORY"
+
+         if [ -z "$APPLICATION_REPOSITORY" ]; then
+         echo "ERROR: APPLICATION_REPOSITORY is empty"
+          exit 1
+         fi
+         echo "Application repository configured successfully."
       - name: Checkout platform repository
         uses: actions/checkout@v4
 
