@@ -85,7 +85,7 @@ module "alb" {
 }
 module "patch_management" {
   source = "./modules/patch-management"
-
+  environment = var.environment
   project_name = local.deployment_name
 }
 module "frontend_asg" {
