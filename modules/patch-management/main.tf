@@ -1,4 +1,9 @@
-resource "aws_ssm_patch_baseline" "ubuntu" {
+
+# --------------------------------------------------
+# UBUNTU PATCH BASELINE
+# --------------------------------------------------
+
+resource "aws_ssm_patch_baseline" "amazon_linux" {
   name             = "${var.project_name}-${var.environment}-ubuntu-patch-baseline"
   operating_system = "UBUNTU"
 
@@ -15,13 +20,18 @@ resource "aws_ssm_patch_baseline" "ubuntu" {
   tags = {
     Name        = "${var.project_name}-${var.environment}-ubuntu-patch-baseline"
     Environment = var.environment
+    Project     = var.project_name
+    ManagedBy   = "Terraform"
   }
 }
 
+# --------------------------------------------------
+# PATCH GROUP
+# --------------------------------------------------
 
 resource "aws_ssm_patch_group" "this" {
   baseline_id = aws_ssm_patch_baseline.amazon_linux.id
-  patch_group = "${var.project_name}-patch-group"
+  patch_group = "${var.project_name}-${var.environment}-ubuntu"
 }
 
 resource "aws_ssm_maintenance_window" "patch" {
