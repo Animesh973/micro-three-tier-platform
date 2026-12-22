@@ -1,4 +1,3 @@
-
 #!/bin/bash
 set -Eeuo pipefail
 
@@ -11,75 +10,50 @@ PROJECT="${project_name}"
 SERVICE="${service}"
 BACKEND_UPSTREAM="${backend_upstream}"
 EFS_ID="${efs_file_system_id}"
+EFS_ACCESS_POINT_ID="${efs_access_point_id}"
 REPOSITORY_URL="${repository_url}"
 IMAGE_TAG="${image_tag}"
 
 export DEBIAN_FRONTEND=noninteractive
-
-# --------------------------------------------------
-# 1. Install required packages
-# --------------------------------------------------
-
 apt-get update
 apt-get install -y docker.io curl unzip
 
-# Install AWS CLI v2
 bootstrap_tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$${bootstrap_tmp_dir}"' EXIT
-
 curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" \
   -o "$${bootstrap_tmp_dir}/awscliv2.zip"
-
-unzip -q "$${bootstrap_tmp_dir}/awscliv2.zip" \
-  -d "$${bootstrap_tmp_dir}"
-
+unzip -q "$${bootstrap_tmp_dir}/awscliv2.zip" -d "$${bootstrap_tmp_dir}"
 "$${bootstrap_tmp_dir}/aws/install" \
   --bin-dir /usr/local/bin \
   --install-dir /usr/local/aws-cli
-
 aws --version
-
-# --------------------------------------------------
-# 2. Start Docker
-# --------------------------------------------------
 
 systemctl enable docker
 systemctl start docker
 
 mkdir -p /opt/veridox
 
-# --------------------------------------------------
-# 3. Mount EFS for backend service using NFS
-# --------------------------------------------------
-
 if [ "$${SERVICE}" = "backend" ]; then
-
-  apt-get install -y nfs-common
+  apt-get install -y git binutils nfs-common build-essential libssl-dev pkg-config cmake
+  curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
+    -o "$${bootstrap_tmp_dir}/rustup-init.sh"
+  export CARGO_HOME=/root/.cargo
+  export RUSTUP_HOME=/root/.rustup
+  sh "$${bootstrap_tmp_dir}/rustup-init.sh" -y --profile minimal --default-toolchain stable --no-modify-path
+  export PATH="$${CARGO_HOME}/bin:$${PATH}"
+  cargo --version
 
   mkdir -p /mnt/veridox/pdfs
+  cd /tmp
+  git clone --depth 1 https://github.com/aws/efs-utils.git
+  cd efs-utils
+  ./build-deb.sh
+  apt-get install -y ./build/amazon-efs-utils*.deb
 
-  # Mount EFS using NFS 4.1
-  EFS_DNS="$${EFS_ID}.efs.$${REGION}.amazonaws.com"
-
-  mount -t nfs4 \
-    -o nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport \
-    "$${EFS_DNS}:/" \
-    /mnt/veridox/pdfs
-
-  # Persist EFS mount after reboot
-  echo "$${EFS_DNS}:/ /mnt/veridox/pdfs nfs4 defaults,_netdev,nfsvers=4.1 0 0" \
-    >> /etc/fstab
-
-  # Verify EFS mount
-  mountpoint -q /mnt/veridox/pdfs
-
-  echo "EFS mounted successfully using NFS 4.1"
-
+  mount -t efs -o tls,accesspoint="$${EFS_ACCESS_POINT_ID}" \
+    "$${EFS_ID}":/ /mnt/veridox/pdfs
+  echo "$${EFS_ID}:/ /mnt/veridox/pdfs efs _netdev,tls,accesspoint=$${EFS_ACCESS_POINT_ID} 0 0" >> /etc/fstab
 fi
-
-# --------------------------------------------------
-# 4. Retrieve application configuration from SSM
-# --------------------------------------------------
 
 get_parameter() {
   aws ssm get-parameter \
@@ -94,105 +68,73 @@ get_optional_parameter() {
   get_parameter "$1" 2>/dev/null || true
 }
 
-# --------------------------------------------------
-# 5. Authenticate Docker with ECR
-# --------------------------------------------------
-
 REGISTRY="$${REPOSITORY_URL%%/*}"
-
 aws ecr get-login-password --region "$${REGION}" |
   docker login --username AWS --password-stdin "$${REGISTRY}"
 
-# --------------------------------------------------
-# 6. Pull latest application image
-# --------------------------------------------------
-
 IMAGE="$${REPOSITORY_URL}:$${SERVICE}-$${IMAGE_TAG}"
-
 for attempt in {1..20}; do
-
   if docker pull "$${IMAGE}"; then
     break
   fi
-
   if [ "$${attempt}" -eq 20 ]; then
     echo "Unable to pull $${IMAGE} after 10 minutes." >&2
     exit 1
   fi
-
   sleep 30
-
 done
 
-# --------------------------------------------------
-# 7. Deploy backend service
-# --------------------------------------------------
-
 if [ "$${SERVICE}" = "backend" ]; then
+MONGODB_URI="$(get_parameter mongodb_uri)"
+JWT_SECRET="$(get_parameter jwt_secret)"
+APP_FRONTEND_URL="$(get_parameter app_frontend_url)"
+GROQ_API_KEY="$(get_optional_parameter groq_api_key)"
+GROQ_BASE_URL="$(get_optional_parameter groq_base_url)"
+GROQ_CHAT_MODEL="$(get_optional_parameter groq_chat_model)"
+GROQ_ANALYSIS_MODEL="$(get_optional_parameter groq_analysis_model)"
+GROQ_TEMPERATURE="$(get_optional_parameter groq_temperature)"
+GOOGLE_CLIENT_ID="$(get_optional_parameter google_client_id)"
+GOOGLE_CLIENT_SECRET="$(get_optional_parameter google_client_secret)"
+JWT_EXPIRATION="$(get_optional_parameter jwt_expiration)"
+BREVO_API_KEY="$(get_optional_parameter brevo_api_key)"
+EMAIL_SENDER="$(get_optional_parameter email_sender)"
+EMAIL_SENDER_NAME="$(get_optional_parameter email_sender_name)"
 
-  MONGODB_URI="$(get_parameter mongodb_uri)"
-  JWT_SECRET="$(get_parameter jwt_secret)"
-  APP_FRONTEND_URL="$(get_parameter app_frontend_url)"
+TOKEN="$(curl -fsS -X PUT \
+  -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600' \
+  http://169.254.169.254/latest/api/token)"
+INSTANCE_ID="$(curl -fsS \
+  -H "X-aws-ec2-metadata-token: $${TOKEN}" \
+  http://169.254.169.254/latest/meta-data/instance-id)"
 
-  GROQ_API_KEY="$(get_optional_parameter groq_api_key)"
-  GROQ_BASE_URL="$(get_optional_parameter groq_base_url)"
-  GROQ_CHAT_MODEL="$(get_optional_parameter groq_chat_model)"
-  GROQ_ANALYSIS_MODEL="$(get_optional_parameter groq_analysis_model)"
-  GROQ_TEMPERATURE="$(get_optional_parameter groq_temperature)"
-
-  GOOGLE_CLIENT_ID="$(get_optional_parameter google_client_id)"
-  GOOGLE_CLIENT_SECRET="$(get_optional_parameter google_client_secret)"
-
-  JWT_EXPIRATION="$(get_optional_parameter jwt_expiration)"
-
-  BREVO_API_KEY="$(get_optional_parameter brevo_api_key)"
-  EMAIL_SENDER="$(get_optional_parameter email_sender)"
-  EMAIL_SENDER_NAME="$(get_optional_parameter email_sender_name)"
-
-  # Retrieve EC2 instance ID using IMDSv2
-  TOKEN="$(curl -fsS -X PUT \
-    -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600' \
-    http://169.254.169.254/latest/api/token)"
-
-  INSTANCE_ID="$(curl -fsS \
-    -H "X-aws-ec2-metadata-token: $${TOKEN}" \
-    http://169.254.169.254/latest/meta-data/instance-id)"
-
-  # Start backend container
   docker run -d \
     --name veridox-backend \
     --restart unless-stopped \
     --publish 8081:8081 \
-    --env SERVER_PORT=8081 \
-    --env SERVER_FORWARD_HEADERS_STRATEGY=framework \
-    --env "AWS_REGION=$${REGION}" \
-    --env "SNS_OTP_TOPIC_ARN=$${SNS_OTP_TOPIC_ARN}" \
-    --env "MONGODB_URI=$${MONGODB_URI}" \
-    --env "JWT_SECRET=$${JWT_SECRET}" \
-    --env "APP_FRONTEND_URL=$${APP_FRONTEND_URL}" \
-    --env TESSDATA_PATH=/app/tessdata \
-    --env PDF_STORAGE_PATH=/mnt/veridox/pdfs \
-    --env "EC2_INSTANCE_ID=$${INSTANCE_ID}" \
-    --env "GROQ_API_KEY=$${GROQ_API_KEY}" \
-    --env "GROQ_BASE_URL=$${GROQ_BASE_URL}" \
-    --env "GROQ_CHAT_MODEL=$${GROQ_CHAT_MODEL}" \
-    --env "GROQ_ANALYSIS_MODEL=$${GROQ_ANALYSIS_MODEL}" \
-    --env "GROQ_TEMPERATURE=$${GROQ_TEMPERATURE}" \
-    --env "GOOGLE_CLIENT_ID=$${GOOGLE_CLIENT_ID}" \
-    --env "GOOGLE_CLIENT_SECRET=$${GOOGLE_CLIENT_SECRET}" \
-    --env "JWT_EXPIRATION=$${JWT_EXPIRATION}" \
-    --env "BREVO_API_KEY=$${BREVO_API_KEY}" \
-    --env "EMAIL_SENDER=$${EMAIL_SENDER}" \
-    --env "EMAIL_SENDER_NAME=$${EMAIL_SENDER_NAME}" \
+  --env SERVER_PORT=8081 \
+  --env SERVER_FORWARD_HEADERS_STRATEGY=framework \
+  --env "AWS_REGION=$${REGION}" \
+  --env "SNS_OTP_TOPIC_ARN=$${SNS_OTP_TOPIC_ARN}" \
+  --env "MONGODB_URI=$${MONGODB_URI}" \
+  --env "JWT_SECRET=$${JWT_SECRET}" \
+  --env "APP_FRONTEND_URL=$${APP_FRONTEND_URL}" \
+  --env TESSDATA_PATH=/app/tessdata \
+  --env PDF_STORAGE_PATH=/mnt/veridox/pdfs \
+  --env "EC2_INSTANCE_ID=$${INSTANCE_ID}" \
+  --env "GROQ_API_KEY=$${GROQ_API_KEY}" \
+  --env "GROQ_BASE_URL=$${GROQ_BASE_URL}" \
+  --env "GROQ_CHAT_MODEL=$${GROQ_CHAT_MODEL}" \
+  --env "GROQ_ANALYSIS_MODEL=$${GROQ_ANALYSIS_MODEL}" \
+  --env "GROQ_TEMPERATURE=$${GROQ_TEMPERATURE}" \
+  --env "GOOGLE_CLIENT_ID=$${GOOGLE_CLIENT_ID}" \
+  --env "GOOGLE_CLIENT_SECRET=$${GOOGLE_CLIENT_SECRET}" \
+  --env "JWT_EXPIRATION=$${JWT_EXPIRATION}" \
+  --env "BREVO_API_KEY=$${BREVO_API_KEY}" \
+  --env "EMAIL_SENDER=$${EMAIL_SENDER}" \
+  --env "EMAIL_SENDER_NAME=$${EMAIL_SENDER_NAME}" \
     --volume /mnt/veridox/pdfs:/mnt/veridox/pdfs \
     "$${IMAGE}"
-
-# --------------------------------------------------
-# 8. Deploy frontend service
-# --------------------------------------------------
-
 else
-
   docker network create veridox-frontend
 
   docker run -d \
@@ -202,13 +144,6 @@ else
     --publish 80:80 \
     --env "BACKEND_UPSTREAM=$${BACKEND_UPSTREAM}" \
     "$${IMAGE}"
-
 fi
-
-# --------------------------------------------------
-# 9. Bootstrap completed
-# --------------------------------------------------
-
-echo "Veridox $${SERVICE} bootstrap completed successfully"
 
 systemctl enable docker

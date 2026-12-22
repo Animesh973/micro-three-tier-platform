@@ -100,7 +100,7 @@ jobs:
     needs: plan-dev
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'apply' && github.event.inputs.environment == 'dev')
     environment: dev
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, terraform, docker]
 
     defaults:
       run:
@@ -142,7 +142,7 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.event.inputs.action == 'apply' &&
       github.event.inputs.environment == 'prod'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, terraform, docker]
 
     defaults:
       run:
@@ -186,7 +186,7 @@ jobs:
     needs: plan-prod
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'apply' && github.event.inputs.environment == 'prod'
     environment: prod
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, terraform, docker]
 
     defaults:
       run:
@@ -224,7 +224,7 @@ jobs:
     name: Destroy DEV
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'destroy' && github.event.inputs.environment == 'dev' && github.event.inputs.confirm_destroy == 'DESTROY'
     environment: dev
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, terraform, docker]
 
     defaults:
       run:
@@ -266,7 +266,7 @@ jobs:
     name: Destroy PROD
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'destroy' && github.event.inputs.environment == 'prod' && github.event.inputs.confirm_destroy == 'DESTROY'
     environment: prod
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, terraform, docker]
 
     defaults:
       run:
@@ -313,7 +313,7 @@ jobs:
         (github.event_name == 'push' && needs.apply-dev.result == 'success') ||
         (github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'apply' && github.event.inputs.environment == 'dev' && needs.apply-dev.result == 'success')
       )
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, terraform, docker]
 
     defaults:
       run:
@@ -383,7 +383,7 @@ jobs:
       github.event.inputs.action == 'apply' &&
       github.event.inputs.environment == 'prod' &&
       needs.apply-prod.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, terraform, docker]
 
     defaults:
       run:
