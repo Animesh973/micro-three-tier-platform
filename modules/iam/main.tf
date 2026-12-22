@@ -77,29 +77,37 @@ resource "aws_iam_role_policy" "backend_application_parameters" {
   })
 }
 
+
 resource "aws_iam_role_policy" "backend_otp_topic" {
   name = "${var.project_name}-backend-otp-topic"
   role = aws_iam_role.backend.id
 
   policy = jsonencode({
     Version = "2012-10-17"
+
     Statement = [
       {
+        Sid    = "AllowTopicOperations"
         Effect = "Allow"
+
         Action = [
           "sns:ListSubscriptionsByTopic",
           "sns:Publish",
           "sns:Subscribe"
         ]
+
         Resource = var.otp_topic_arn
       },
       {
+        Sid    = "AllowSubscriptionOperations"
         Effect = "Allow"
+
         Action = [
           "sns:GetSubscriptionAttributes",
           "sns:SetSubscriptionAttributes",
           "sns:Unsubscribe"
         ]
+
         Resource = "${var.otp_topic_arn}:*"
       }
     ]
