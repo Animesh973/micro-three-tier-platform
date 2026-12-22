@@ -64,13 +64,26 @@ variable "desired_capacity" {
   type    = number
   default = 2
 }
-
+variable "backend_private_dns" {
+  type = string
+}
 variable "min_size" {
   type    = number
   default = 2
+}
+variable "key_pair_name" {
+  type = string
 }
 
 variable "max_size" {
   type    = number
   default = 4
+}
+variable "ssh_allowed_cidr" {
+  type = string
+}
+
+variable "pdf_bucket_name" {
+  description = "Globally unique S3 bucket name for Veridox PDF files"
+  type        = string
 }

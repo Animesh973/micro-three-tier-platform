@@ -1,6 +1,7 @@
+
 resource "aws_ssm_patch_baseline" "amazon_linux" {
-  name             = "${var.project_name}-amazon-linux-patch-baseline"
-  description      = "Approved security patches for Amazon Linux managed nodes"
+  name             = "${var.project_name}-ubuntu-patch-baseline"
+  description      = "Approved security patches for Ubuntu 24.04 managed nodes"
   operating_system = "UBUNTU"
 
   approved_patches_compliance_level    = "CRITICAL"
@@ -21,6 +22,7 @@ resource "aws_ssm_patch_baseline" "amazon_linux" {
     }
   }
 }
+
 
 resource "aws_ssm_patch_group" "this" {
   baseline_id = aws_ssm_patch_baseline.amazon_linux.id

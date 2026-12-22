@@ -23,8 +23,10 @@ private_subnet_cidrs = [
 ]
 alert_email = "animeshj425@gmail.com"
 
-image_tag        = "dev"
-instance_type    = "t3.small"
-desired_capacity = 1
-min_size         = 1
-max_size         = 3
+image_tag           = "dev"
+instance_type       = "t3.small"
+desired_capacity    = 1
+min_size            = 1
+max_size            = 3
+pdf_bucket_name     = "veridox-dev-pdf-storage-272037674678"
+backend_private_dns = "backend.veridox.internal"

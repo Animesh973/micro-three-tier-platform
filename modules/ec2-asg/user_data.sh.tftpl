@@ -38,6 +38,9 @@ EFS_ID="${efs_file_system_id}"
 EFS_ACCESS_POINT_ID="${efs_access_point_id}"
 REPOSITORY_URL="${repository_url}"
 IMAGE_TAG="${image_tag}"
+USERS_TABLE="${users_table_name}"
+CONTRACTS_TABLE="${contracts_table_name}"
+PDF_S3_BUCKET="${pdf_bucket_name}"
 
 export DEBIAN_FRONTEND=noninteractive
 
@@ -226,21 +229,22 @@ done
 if [ "$${SERVICE}" = "backend" ]; then
   log "Step 7/9: Loading backend SSM parameters"
 
-  MONGODB_URI="$(get_parameter mongodb_uri)"
   JWT_SECRET="$(get_parameter jwt_secret)"
   APP_FRONTEND_URL="$(get_parameter app_frontend_url)"
 
   DOCKER_ENV_ARGS=(
-    --env "SERVER_PORT=8081"
-    --env "SERVER_FORWARD_HEADERS_STRATEGY=framework"
-    --env "AWS_REGION=$${REGION}"
-    --env "SNS_OTP_TOPIC_ARN=$${SNS_OTP_TOPIC_ARN}"
-    --env "MONGODB_URI=$${MONGODB_URI}"
-    --env "JWT_SECRET=$${JWT_SECRET}"
-    --env "APP_FRONTEND_URL=$${APP_FRONTEND_URL}"
-    --env "TESSDATA_PATH=/app/tessdata"
-    --env "PDF_STORAGE_PATH=/mnt/veridox/pdfs"
-  )
+  --env "SERVER_PORT=8081"
+  --env "SERVER_FORWARD_HEADERS_STRATEGY=framework"
+  --env "AWS_REGION=$${REGION}"
+  --env "SNS_OTP_TOPIC_ARN=$${SNS_OTP_TOPIC_ARN}"
+  --env "DYNAMODB_USERS_TABLE=$${USERS_TABLE}"
+  --env "DYNAMODB_CONTRACTS_TABLE=$${CONTRACTS_TABLE}"
+  --env "PDF_S3_BUCKET=$${PDF_S3_BUCKET}"
+  --env "JWT_SECRET=$${JWT_SECRET}"
+  --env "APP_FRONTEND_URL=$${APP_FRONTEND_URL}"
+  --env "TESSDATA_PATH=/app/tessdata"
+  --env "PDF_STORAGE_PATH=/mnt/veridox/pdfs"
+)
 
   # Only pass optional parameters when non-empty so Spring Boot keeps its defaults
   add_optional_env() {

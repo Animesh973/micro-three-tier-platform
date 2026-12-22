@@ -82,9 +82,9 @@ resource "aws_vpc_security_group_ingress_rule" "frontend_from_public_alb" {
   ip_protocol                  = "tcp"
 }
 
-resource "aws_vpc_security_group_ingress_rule" "backend_from_internal_alb" {
+resource "aws_vpc_security_group_ingress_rule" "backend_from_frontend" {
   security_group_id            = aws_security_group.backend_ec2.id
-  referenced_security_group_id = aws_security_group.internal_alb.id
+  referenced_security_group_id = aws_security_group.frontend_ec2.id
   from_port                    = 8081
   to_port                      = 8081
   ip_protocol                  = "tcp"
@@ -148,4 +148,65 @@ resource "aws_vpc_security_group_egress_rule" "ssm_outbound" {
   security_group_id = aws_security_group.ssm_endpoint.id
   cidr_ipv4         = var.vpc_cidr
   ip_protocol       = "-1"
+}
+# --------------------------------------------------
+# BASTION SECURITY GROUP
+# --------------------------------------------------
+
+resource "aws_security_group" "bastion" {
+  name        = "${var.project_name}-bastion-sg"
+  description = "SSH access to Bastion from administrator IP"
+  vpc_id      = var.vpc_id
+
+  tags = {
+    Name = "${var.project_name}-bastion-sg"
+  }
+}
+
+# Allow SSH from your public IP only.
+
+resource "aws_vpc_security_group_ingress_rule" "bastion_ssh" {
+  security_group_id = aws_security_group.bastion.id
+
+  description = "SSH from administrator public IP"
+  cidr_ipv4   = var.ssh_allowed_cidr
+
+  from_port   = 22
+  to_port     = 22
+  ip_protocol = "tcp"
+}
+
+# Allow Bastion to SSH into frontend private instances.
+
+resource "aws_vpc_security_group_ingress_rule" "frontend_ssh_from_bastion" {
+  security_group_id = aws_security_group.frontend_ec2.id
+
+  referenced_security_group_id = aws_security_group.bastion.id
+
+  description = "SSH from Bastion"
+  from_port   = 22
+  to_port     = 22
+  ip_protocol = "tcp"
+}
+
+# Allow Bastion to SSH into backend private instances.
+
+resource "aws_vpc_security_group_ingress_rule" "backend_ssh_from_bastion" {
+  security_group_id = aws_security_group.backend_ec2.id
+
+  referenced_security_group_id = aws_security_group.bastion.id
+
+  description = "SSH from Bastion"
+  from_port   = 22
+  to_port     = 22
+  ip_protocol = "tcp"
+}
+
+# Bastion outbound traffic.
+
+resource "aws_vpc_security_group_egress_rule" "bastion_outbound" {
+  security_group_id = aws_security_group.bastion.id
+
+  cidr_ipv4   = var.vpc_cidr
+  ip_protocol = "-1"
 }

@@ -123,3 +123,65 @@ resource "aws_iam_instance_profile" "backend" {
   name = "${var.project_name}-backend-instance-profile"
   role = aws_iam_role.backend.name
 }
+
+# --------------------------------------------------
+# BACKEND DYNAMODB ACCESS
+# --------------------------------------------------
+
+resource "aws_iam_role_policy" "backend_dynamodb" {
+  name = "${var.project_name}-backend-dynamodb-access"
+  role = aws_iam_role.backend.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+
+    Statement = [
+      {
+        Effect = "Allow"
+
+        Action = [
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:UpdateItem",
+          "dynamodb:DeleteItem",
+          "dynamodb:Query"
+        ]
+
+        Resource = [
+          var.users_table_arn,
+          "${var.users_table_arn}/index/*",
+          var.contracts_table_arn,
+          "${var.contracts_table_arn}/index/*"
+        ]
+      }
+    ]
+  })
+}
+
+
+# --------------------------------------------------
+# BACKEND S3 PDF ACCESS
+# --------------------------------------------------
+
+resource "aws_iam_role_policy" "backend_s3" {
+  name = "${var.project_name}-backend-s3-access"
+  role = aws_iam_role.backend.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+
+    Statement = [
+      {
+        Effect = "Allow"
+
+        Action = [
+          "s3:GetObject",
+          "s3:PutObject",
+          "s3:DeleteObject"
+        ]
+
+        Resource = "${var.pdf_bucket_arn}/*"
+      }
+    ]
+  })
+}

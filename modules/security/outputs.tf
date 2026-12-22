@@ -21,3 +21,7 @@ output "efs_sg_id" {
 output "ssm_endpoint_sg_id" {
   value = aws_security_group.ssm_endpoint.id
 }
+output "bastion_sg_id" {
+  description = "Security group ID for Bastion EC2"
+  value       = aws_security_group.bastion.id
+}

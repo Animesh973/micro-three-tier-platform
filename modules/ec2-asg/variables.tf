@@ -85,3 +85,21 @@ variable "max_size" {
   type    = number
   default = 4
 }
+variable "users_table_name" {
+  description = "DynamoDB users table name"
+  type        = string
+}
+
+variable "contracts_table_name" {
+  description = "DynamoDB contracts table name"
+  type        = string
+}
+
+variable "pdf_bucket_name" {
+  description = "S3 bucket used to store uploaded PDF files"
+  type        = string
+}
+variable "key_pair_name" {
+  description = "EC2 key pair used for SSH access through Bastion"
+  type        = string
+}

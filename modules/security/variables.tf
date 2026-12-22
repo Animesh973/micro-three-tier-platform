@@ -29,3 +29,7 @@ variable "vpc_cidr" {
   description = "The CIDR block of the shared VPC"
   type        = string
 }
+variable "ssh_allowed_cidr" {
+  description = "Public IPv4 CIDR allowed to SSH into Bastion"
+  type        = string
+}

@@ -28,3 +28,6 @@ instance_type    = "t3.small"
 desired_capacity = 2
 min_size         = 2
 max_size         = 4
+
+pdf_bucket_name     = "veridox-prod-pdf-storage-272037674678"
+backend_private_dns = "backend.veridox.internal"

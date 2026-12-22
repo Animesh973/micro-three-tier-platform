@@ -114,3 +114,54 @@ output "ssm_endpoint_ids" {
     service => endpoint.id
   }
 }
+
+# DynamoDB outputs
+
+output "users_table_name" {
+  value = module.dynamodb.users_table_name
+}
+
+output "users_table_arn" {
+  value = module.dynamodb.users_table_arn
+}
+
+output "contracts_table_name" {
+  value = module.dynamodb.contracts_table_name
+}
+
+output "contracts_table_arn" {
+  value = module.dynamodb.contracts_table_arn
+}
+
+
+# S3 outputs
+
+output "pdf_bucket_name" {
+  value = module.s3.bucket_name
+}
+
+output "pdf_bucket_arn" {
+  value = module.s3.bucket_arn
+}
+
+output "pdf_bucket_region" {
+  value = module.s3.bucket_region
+}
+# --------------------------------------------------
+# BASTION OUTPUTS
+# --------------------------------------------------
+
+output "bastion_instance_id" {
+  description = "Bastion EC2 instance ID"
+  value       = module.bastion.bastion_instance_id
+}
+
+output "bastion_public_ip" {
+  description = "Bastion public IP address"
+  value       = module.bastion.bastion_public_ip
+}
+
+output "bastion_private_ip" {
+  description = "Bastion private IP address"
+  value       = module.bastion.bastion_private_ip
+}

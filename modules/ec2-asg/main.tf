@@ -23,7 +23,7 @@ resource "aws_launch_template" "app" {
   name_prefix   = "${var.project_name}-${var.service}-launch-"
   image_id      = data.aws_ami.ubuntu.id
   instance_type = var.instance_type
-
+  key_name      = var.key_pair_name
   iam_instance_profile {
     name = var.instance_profile_name
   }
@@ -39,16 +39,19 @@ resource "aws_launch_template" "app" {
   user_data = base64encode(templatefile(
     "${path.module}/user_data.sh.tftpl",
     {
-      aws_region          = var.aws_region
-      environment         = var.environment
-      project_name        = var.project_name
-      service             = var.service
-      backend_upstream    = var.backend_upstream
-      efs_file_system_id  = var.efs_file_system_id
-      efs_access_point_id = var.efs_access_point_id
-      sns_otp_topic_arn   = var.otp_topic_arn
-      repository_url      = var.repository_url
-      image_tag           = var.image_tag
+      aws_region           = var.aws_region
+      environment          = var.environment
+      project_name         = var.project_name
+      service              = var.service
+      backend_upstream     = var.backend_upstream
+      efs_file_system_id   = var.efs_file_system_id
+      efs_access_point_id  = var.efs_access_point_id
+      sns_otp_topic_arn    = var.otp_topic_arn
+      repository_url       = var.repository_url
+      image_tag            = var.image_tag
+      users_table_name     = var.users_table_name
+      contracts_table_name = var.contracts_table_name
+      pdf_bucket_name      = var.pdf_bucket_name
     }
   ))
 
