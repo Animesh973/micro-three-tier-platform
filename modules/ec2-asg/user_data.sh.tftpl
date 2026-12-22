@@ -3,6 +3,31 @@ set -Eeuo pipefail
 
 exec > >(tee -a /var/log/veridox-${service}-bootstrap.log) 2>&1
 
+log() {
+  echo "[$(date -u +"%Y-%m-%dT%H:%M:%SZ")] [${service}] $*"
+}
+
+bootstrap_tmp_dir="$(mktemp -d)"
+cleanup() {
+  rm -rf "$${bootstrap_tmp_dir}"
+}
+on_error() {
+  local exit_code=$?
+  local line_no=$1
+  local failed_cmd="$2"
+  log "ERROR: Bootstrap failed at line $${line_no} (exit code $${exit_code}): $${failed_cmd}"
+  if command -v docker >/dev/null 2>&1; then
+    docker ps -a || true
+    if docker ps -a --format '{{.Names}}' | grep -qx "veridox-${service}"; then
+      log "ERROR: Last 100 lines of container logs for veridox-${service}:"
+      docker logs --tail 100 "veridox-${service}" || true
+    fi
+  fi
+  exit "$${exit_code}"
+}
+trap cleanup EXIT
+trap 'on_error $${LINENO} "$BASH_COMMAND"' ERR
+
 REGION="${aws_region}"
 SNS_OTP_TOPIC_ARN="${sns_otp_topic_arn}"
 ENVIRONMENT="${environment}"
@@ -15,127 +40,274 @@ REPOSITORY_URL="${repository_url}"
 IMAGE_TAG="${image_tag}"
 
 export DEBIAN_FRONTEND=noninteractive
-apt-get update
-apt-get install -y docker.io curl unzip
 
-bootstrap_tmp_dir="$(mktemp -d)"
-trap 'rm -rf "$${bootstrap_tmp_dir}"' EXIT
-curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" \
-  -o "$${bootstrap_tmp_dir}/awscliv2.zip"
-unzip -q "$${bootstrap_tmp_dir}/awscliv2.zip" -d "$${bootstrap_tmp_dir}"
-"$${bootstrap_tmp_dir}/aws/install" \
-  --bin-dir /usr/local/bin \
-  --install-dir /usr/local/aws-cli
+log "Starting Veridox bootstrap (project=$${PROJECT}, env=$${ENVIRONMENT}, region=$${REGION}, service=$${SERVICE}, image_tag=$${IMAGE_TAG}, efs_id=$${EFS_ID:-none}, efs_ap=$${EFS_ACCESS_POINT_ID:-none})"
+
+# --------------------------------------------------
+# 1. Install required packages
+# --------------------------------------------------
+
+log "Step 1/9: Installing required packages (docker.io, curl, unzip)"
+for attempt in {1..5}; do
+  if apt-get -o DPkg::Lock::Timeout=120 update && \
+     apt-get -o DPkg::Lock::Timeout=120 install -y docker.io curl unzip; then
+    break
+  fi
+  if [ "$${attempt}" -eq 5 ]; then
+    log "ERROR: Failed to install base packages after 5 attempts."
+    exit 1
+  fi
+  log "WARN: apt-get attempt $${attempt} failed; retrying in 15s..."
+  sleep 15
+done
+
+log "Step 1/9: Installing AWS CLI v2"
+for attempt in {1..5}; do
+  if curl -fsSL --retry 3 --retry-delay 5 "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" \
+       -o "$${bootstrap_tmp_dir}/awscliv2.zip" && \
+     unzip -qo "$${bootstrap_tmp_dir}/awscliv2.zip" -d "$${bootstrap_tmp_dir}" && \
+     "$${bootstrap_tmp_dir}/aws/install" --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli --update; then
+    break
+  fi
+  if [ "$${attempt}" -eq 5 ]; then
+    log "ERROR: Failed to install AWS CLI v2 after 5 attempts."
+    exit 1
+  fi
+  log "WARN: AWS CLI install attempt $${attempt} failed; retrying in 15s..."
+  sleep 15
+done
+
 aws --version
 
+# --------------------------------------------------
+# 2. Start Docker
+# --------------------------------------------------
+
+log "Step 2/9: Enabling and starting Docker"
 systemctl enable docker
 systemctl start docker
-
+docker --version
 mkdir -p /opt/veridox
 
+# --------------------------------------------------
+# 3. Mount EFS for backend service using NFS
+# --------------------------------------------------
+
 if [ "$${SERVICE}" = "backend" ]; then
-  apt-get install -y git binutils nfs-common build-essential libssl-dev pkg-config cmake
-  curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
-    -o "$${bootstrap_tmp_dir}/rustup-init.sh"
-  export CARGO_HOME=/root/.cargo
-  export RUSTUP_HOME=/root/.rustup
-  sh "$${bootstrap_tmp_dir}/rustup-init.sh" -y --profile minimal --default-toolchain stable --no-modify-path
-  export PATH="$${CARGO_HOME}/bin:$${PATH}"
-  cargo --version
+  log "Step 3/9: Installing nfs-common and mounting EFS ($${EFS_ID})"
+  for attempt in {1..5}; do
+    if apt-get -o DPkg::Lock::Timeout=120 install -y nfs-common; then
+      break
+    fi
+    if [ "$${attempt}" -eq 5 ]; then
+      log "ERROR: Failed to install nfs-common after 5 attempts."
+      exit 1
+    fi
+    log "WARN: nfs-common install attempt $${attempt} failed; retrying in 15s..."
+    sleep 15
+  done
 
   mkdir -p /mnt/veridox/pdfs
-  cd /tmp
-  git clone --depth 1 https://github.com/aws/efs-utils.git
-  cd efs-utils
-  ./build-deb.sh
-  apt-get install -y ./build/amazon-efs-utils*.deb
+  EFS_DNS="$${EFS_ID}.efs.$${REGION}.amazonaws.com"
+  log "Step 3/9: Mounting $${EFS_DNS}:/ to /mnt/veridox/pdfs"
 
-  mount -t efs -o tls,accesspoint="$${EFS_ACCESS_POINT_ID}" \
-    "$${EFS_ID}":/ /mnt/veridox/pdfs
-  echo "$${EFS_ID}:/ /mnt/veridox/pdfs efs _netdev,tls,accesspoint=$${EFS_ACCESS_POINT_ID} 0 0" >> /etc/fstab
+  for attempt in {1..10}; do
+    if mountpoint -q /mnt/veridox/pdfs || \
+       mount -t nfs4 \
+         -o nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,noresvport \
+         "$${EFS_DNS}:/" \
+         /mnt/veridox/pdfs; then
+      break
+    fi
+    if [ "$${attempt}" -eq 10 ]; then
+      log "ERROR: Failed to mount EFS $${EFS_DNS} after 10 attempts."
+      exit 1
+    fi
+    log "WARN: EFS mount attempt $${attempt} failed (DNS/mount target may still be propagating); retrying in 15s..."
+    sleep 15
+  done
+
+  FSTAB_ENTRY="$${EFS_DNS}:/ /mnt/veridox/pdfs nfs4 defaults,_netdev,nfsvers=4.1 0 0"
+  if ! grep -Fqx "$${FSTAB_ENTRY}" /etc/fstab; then
+    echo "$${FSTAB_ENTRY}" >> /etc/fstab
+  fi
+
+  mountpoint -q /mnt/veridox/pdfs
+  log "Step 3/9: EFS mounted successfully using NFS 4.1"
+else
+  log "Step 3/9: Skipping EFS mount for frontend service"
 fi
 
+# --------------------------------------------------
+# 4. Helper functions for SSM configuration
+# --------------------------------------------------
+
+log "Step 4/9: Configuring SSM parameter helpers"
+
 get_parameter() {
-  aws ssm get-parameter \
+  local param_name="$1"
+  local full_name="/veridox/$${ENVIRONMENT}/application/$${param_name}"
+  local value
+  if ! value="$(aws ssm get-parameter \
     --region "$${REGION}" \
-    --name "/veridox/$${ENVIRONMENT}/application/$1" \
+    --name "$${full_name}" \
     --with-decryption \
     --query "Parameter.Value" \
-    --output text
+    --output text)"; then
+    log "ERROR: Failed to fetch required SSM parameter: $${full_name}" >&2
+    return 1
+  fi
+  printf '%s' "$${value}"
 }
 
 get_optional_parameter() {
-  get_parameter "$1" 2>/dev/null || true
+  local param_name="$1"
+  local full_name="/veridox/$${ENVIRONMENT}/application/$${param_name}"
+  local value
+  if value="$(aws ssm get-parameter \
+    --region "$${REGION}" \
+    --name "$${full_name}" \
+    --with-decryption \
+    --query "Parameter.Value" \
+    --output text 2>/dev/null)"; then
+    printf '%s' "$${value}"
+  else
+    log "INFO: Optional SSM parameter not set (using app default): $${full_name}" >&2
+    printf ''
+  fi
 }
 
-REGISTRY="$${REPOSITORY_URL%%/*}"
-aws ecr get-login-password --region "$${REGION}" |
-  docker login --username AWS --password-stdin "$${REGISTRY}"
+# --------------------------------------------------
+# 5. Authenticate Docker with ECR
+# --------------------------------------------------
 
-IMAGE="$${REPOSITORY_URL}:$${SERVICE}-$${IMAGE_TAG}"
-for attempt in {1..20}; do
-  if docker pull "$${IMAGE}"; then
+REGISTRY="$${REPOSITORY_URL%%/*}"
+log "Step 5/9: Logging Docker into ECR registry $${REGISTRY}"
+
+for attempt in {1..5}; do
+  if aws ecr get-login-password --region "$${REGION}" | \
+     docker login --username AWS --password-stdin "$${REGISTRY}"; then
     break
   fi
-  if [ "$${attempt}" -eq 20 ]; then
-    echo "Unable to pull $${IMAGE} after 10 minutes." >&2
+  if [ "$${attempt}" -eq 5 ]; then
+    log "ERROR: Unable to authenticate with ECR $${REGISTRY} after 5 attempts."
     exit 1
   fi
+  log "WARN: ECR login attempt $${attempt} failed; retrying in 15s..."
+  sleep 15
+done
+
+# --------------------------------------------------
+# 6. Pull latest application image
+# --------------------------------------------------
+
+IMAGE="$${REPOSITORY_URL}:$${SERVICE}-$${IMAGE_TAG}"
+log "Step 6/9: Pulling image $${IMAGE}"
+
+for attempt in {1..20}; do
+  if docker pull "$${IMAGE}"; then
+    log "Step 6/9: Successfully pulled $${IMAGE} on attempt $${attempt}"
+    break
+  fi
+
+  if [ "$${attempt}" -eq 20 ]; then
+    log "ERROR: Unable to pull $${IMAGE} after 20 attempts (10 minutes)."
+    exit 1
+  fi
+
+  log "WARN: Pull attempt $${attempt}/20 failed; retrying in 30s..."
   sleep 30
 done
 
-if [ "$${SERVICE}" = "backend" ]; then
-MONGODB_URI="$(get_parameter mongodb_uri)"
-JWT_SECRET="$(get_parameter jwt_secret)"
-APP_FRONTEND_URL="$(get_parameter app_frontend_url)"
-GROQ_API_KEY="$(get_optional_parameter groq_api_key)"
-GROQ_BASE_URL="$(get_optional_parameter groq_base_url)"
-GROQ_CHAT_MODEL="$(get_optional_parameter groq_chat_model)"
-GROQ_ANALYSIS_MODEL="$(get_optional_parameter groq_analysis_model)"
-GROQ_TEMPERATURE="$(get_optional_parameter groq_temperature)"
-GOOGLE_CLIENT_ID="$(get_optional_parameter google_client_id)"
-GOOGLE_CLIENT_SECRET="$(get_optional_parameter google_client_secret)"
-JWT_EXPIRATION="$(get_optional_parameter jwt_expiration)"
-BREVO_API_KEY="$(get_optional_parameter brevo_api_key)"
-EMAIL_SENDER="$(get_optional_parameter email_sender)"
-EMAIL_SENDER_NAME="$(get_optional_parameter email_sender_name)"
+# --------------------------------------------------
+# 7. Deploy backend service
+# --------------------------------------------------
 
-TOKEN="$(curl -fsS -X PUT \
-  -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600' \
-  http://169.254.169.254/latest/api/token)"
-INSTANCE_ID="$(curl -fsS \
-  -H "X-aws-ec2-metadata-token: $${TOKEN}" \
-  http://169.254.169.254/latest/meta-data/instance-id)"
+if [ "$${SERVICE}" = "backend" ]; then
+  log "Step 7/9: Loading backend SSM parameters"
+
+  MONGODB_URI="$(get_parameter mongodb_uri)"
+  JWT_SECRET="$(get_parameter jwt_secret)"
+  APP_FRONTEND_URL="$(get_parameter app_frontend_url)"
+
+  DOCKER_ENV_ARGS=(
+    --env "SERVER_PORT=8081"
+    --env "SERVER_FORWARD_HEADERS_STRATEGY=framework"
+    --env "AWS_REGION=$${REGION}"
+    --env "SNS_OTP_TOPIC_ARN=$${SNS_OTP_TOPIC_ARN}"
+    --env "MONGODB_URI=$${MONGODB_URI}"
+    --env "JWT_SECRET=$${JWT_SECRET}"
+    --env "APP_FRONTEND_URL=$${APP_FRONTEND_URL}"
+    --env "TESSDATA_PATH=/app/tessdata"
+    --env "PDF_STORAGE_PATH=/mnt/veridox/pdfs"
+  )
+
+  # Only pass optional parameters when non-empty so Spring Boot keeps its defaults
+  add_optional_env() {
+    local env_key="$1"
+    local param_name="$2"
+    local param_val
+    param_val="$(get_optional_parameter "$${param_name}")"
+    if [ -n "$${param_val}" ]; then
+      DOCKER_ENV_ARGS+=(--env "$${env_key}=$${param_val}")
+    fi
+  }
+
+  add_optional_env "GROQ_API_KEY" "groq_api_key"
+  add_optional_env "GROQ_BASE_URL" "groq_base_url"
+  add_optional_env "GROQ_CHAT_MODEL" "groq_chat_model"
+  add_optional_env "GROQ_ANALYSIS_MODEL" "groq_analysis_model"
+  add_optional_env "GROQ_TEMPERATURE" "groq_temperature"
+  add_optional_env "GOOGLE_CLIENT_ID" "google_client_id"
+  add_optional_env "GOOGLE_CLIENT_SECRET" "google_client_secret"
+  add_optional_env "JWT_EXPIRATION" "jwt_expiration"
+  add_optional_env "BREVO_API_KEY" "brevo_api_key"
+  add_optional_env "EMAIL_SENDER" "email_sender"
+  add_optional_env "EMAIL_SENDER_NAME" "email_sender_name"
+
+  # Retrieve EC2 instance ID using IMDSv2
+  log "Step 7/9: Retrieving EC2 instance ID from IMDSv2"
+  TOKEN="$(curl -fsS -X PUT \
+    -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600' \
+    http://169.254.169.254/latest/api/token)"
+
+  INSTANCE_ID="$(curl -fsS \
+    -H "X-aws-ec2-metadata-token: $${TOKEN}" \
+    http://169.254.169.254/latest/meta-data/instance-id)"
+  DOCKER_ENV_ARGS+=(--env "EC2_INSTANCE_ID=$${INSTANCE_ID}")
+
+  log "Step 7/9: Starting backend container veridox-backend (instance=$${INSTANCE_ID})"
+  docker rm -f veridox-backend >/dev/null 2>&1 || true
 
   docker run -d \
     --name veridox-backend \
     --restart unless-stopped \
     --publish 8081:8081 \
-  --env SERVER_PORT=8081 \
-  --env SERVER_FORWARD_HEADERS_STRATEGY=framework \
-  --env "AWS_REGION=$${REGION}" \
-  --env "SNS_OTP_TOPIC_ARN=$${SNS_OTP_TOPIC_ARN}" \
-  --env "MONGODB_URI=$${MONGODB_URI}" \
-  --env "JWT_SECRET=$${JWT_SECRET}" \
-  --env "APP_FRONTEND_URL=$${APP_FRONTEND_URL}" \
-  --env TESSDATA_PATH=/app/tessdata \
-  --env PDF_STORAGE_PATH=/mnt/veridox/pdfs \
-  --env "EC2_INSTANCE_ID=$${INSTANCE_ID}" \
-  --env "GROQ_API_KEY=$${GROQ_API_KEY}" \
-  --env "GROQ_BASE_URL=$${GROQ_BASE_URL}" \
-  --env "GROQ_CHAT_MODEL=$${GROQ_CHAT_MODEL}" \
-  --env "GROQ_ANALYSIS_MODEL=$${GROQ_ANALYSIS_MODEL}" \
-  --env "GROQ_TEMPERATURE=$${GROQ_TEMPERATURE}" \
-  --env "GOOGLE_CLIENT_ID=$${GOOGLE_CLIENT_ID}" \
-  --env "GOOGLE_CLIENT_SECRET=$${GOOGLE_CLIENT_SECRET}" \
-  --env "JWT_EXPIRATION=$${JWT_EXPIRATION}" \
-  --env "BREVO_API_KEY=$${BREVO_API_KEY}" \
-  --env "EMAIL_SENDER=$${EMAIL_SENDER}" \
-  --env "EMAIL_SENDER_NAME=$${EMAIL_SENDER_NAME}" \
+    "$${DOCKER_ENV_ARGS[@]}" \
     --volume /mnt/veridox/pdfs:/mnt/veridox/pdfs \
     "$${IMAGE}"
+
+  HEALTH_URL="http://127.0.0.1:8081/actuator/health"
+  HEALTH_RETRIES=36
+  HEALTH_INTERVAL=5
+
+# --------------------------------------------------
+# 8. Deploy frontend service
+# --------------------------------------------------
+
 else
-  docker network create veridox-frontend
+  if [ -z "$${BACKEND_UPSTREAM}" ]; then
+    log "ERROR: BACKEND_UPSTREAM is empty for frontend service."
+    exit 1
+  fi
+
+  log "Step 8/9: Ensuring Docker network veridox-frontend exists"
+  if ! docker network inspect veridox-frontend >/dev/null 2>&1; then
+    docker network create veridox-frontend
+  fi
+
+  log "Step 8/9: Starting frontend container veridox-frontend (BACKEND_UPSTREAM=$${BACKEND_UPSTREAM})"
+  docker rm -f veridox-frontend >/dev/null 2>&1 || true
 
   docker run -d \
     --name veridox-frontend \
@@ -144,6 +316,44 @@ else
     --publish 80:80 \
     --env "BACKEND_UPSTREAM=$${BACKEND_UPSTREAM}" \
     "$${IMAGE}"
+
+  HEALTH_URL="http://127.0.0.1:80/health"
+  HEALTH_RETRIES=24
+  HEALTH_INTERVAL=5
 fi
 
-systemctl enable docker
+# --------------------------------------------------
+# 9. Verify local container health
+# --------------------------------------------------
+
+log "Step 9/9: Verifying local health endpoint $${HEALTH_URL}"
+healthy=false
+for attempt in $(seq 1 "$${HEALTH_RETRIES}"); do
+  if ! docker ps --format '{{.Names}}' | grep -qx "veridox-$${SERVICE}"; then
+    log "ERROR: Container veridox-$${SERVICE} is not running!"
+    docker ps -a
+    docker logs --tail 200 "veridox-$${SERVICE}" || true
+    exit 1
+  fi
+
+  http_code="$(curl -s -o /tmp/health-body.txt -w '%%{http_code}' "$${HEALTH_URL}" || true)"
+  if [ "$${http_code}" = "200" ]; then
+    log "Step 9/9: Health check PASSED (HTTP 200) on attempt $${attempt}"
+    healthy=true
+    break
+  fi
+
+  log "INFO: Health check attempt $${attempt}/$${HEALTH_RETRIES} returned HTTP $${http_code}; waiting $${HEALTH_INTERVAL}s..."
+  sleep "$${HEALTH_INTERVAL}"
+done
+
+if [ "$${healthy}" != "true" ]; then
+  log "ERROR: Local health check $${HEALTH_URL} did not return HTTP 200 in time."
+  log "INFO: Last health response body:"
+  cat /tmp/health-body.txt || true
+  docker ps -a
+  docker logs --tail 200 "veridox-$${SERVICE}" || true
+  exit 1
+fi
+
+log "Veridox $${SERVICE} bootstrap completed successfully"
