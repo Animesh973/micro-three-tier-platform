@@ -331,8 +331,7 @@ jobs:
          echo "ERROR: APPLICATION_REPOSITORY is empty"
           exit 1
          fi
-
-        echo "Application repository configured successfully."
+         echo "Application repository configured successfully."
       - name: Checkout platform repository
         uses: actions/checkout@v4
 
