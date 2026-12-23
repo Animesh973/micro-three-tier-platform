@@ -69,6 +69,16 @@ resource "aws_vpc_security_group_ingress_rule" "public_alb_http" {
 resource "aws_vpc_security_group_ingress_rule" "internal_alb_backend" {
   security_group_id            = aws_security_group.internal_alb.id
   referenced_security_group_id = aws_security_group.frontend_ec2.id
+  description                  = "Allow frontend instances to reach internal backend ALB"
+  from_port                    = 8081
+  to_port                      = 8081
+  ip_protocol                  = "tcp"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "internal_alb_from_bastion" {
+  security_group_id            = aws_security_group.internal_alb.id
+  referenced_security_group_id = aws_security_group.bastion.id
+  description                  = "Allow bastion diagnostics against internal backend ALB"
   from_port                    = 8081
   to_port                      = 8081
   ip_protocol                  = "tcp"
@@ -77,14 +87,16 @@ resource "aws_vpc_security_group_ingress_rule" "internal_alb_backend" {
 resource "aws_vpc_security_group_ingress_rule" "frontend_from_public_alb" {
   security_group_id            = aws_security_group.frontend_ec2.id
   referenced_security_group_id = aws_security_group.public_alb.id
+  description                  = "Allow public ALB to reach frontend instances"
   from_port                    = 80
   to_port                      = 80
   ip_protocol                  = "tcp"
 }
 
-resource "aws_vpc_security_group_ingress_rule" "backend_from_frontend" {
+resource "aws_vpc_security_group_ingress_rule" "backend_from_internal_alb" {
   security_group_id            = aws_security_group.backend_ec2.id
-  referenced_security_group_id = aws_security_group.frontend_ec2.id
+  referenced_security_group_id = aws_security_group.internal_alb.id
+  description                  = "Allow internal ALB traffic and health checks to backend instances"
   from_port                    = 8081
   to_port                      = 8081
   ip_protocol                  = "tcp"
@@ -202,11 +214,12 @@ resource "aws_vpc_security_group_ingress_rule" "backend_ssh_from_bastion" {
   ip_protocol = "tcp"
 }
 
-# Bastion outbound traffic.
+# Bastion outbound traffic (AWS APIs, package installs, and private subnet SSH).
 
 resource "aws_vpc_security_group_egress_rule" "bastion_outbound" {
   security_group_id = aws_security_group.bastion.id
 
-  cidr_ipv4   = var.vpc_cidr
+  description = "Allow Bastion outbound traffic to VPC instances and AWS APIs"
+  cidr_ipv4   = "0.0.0.0/0"
   ip_protocol = "-1"
 }

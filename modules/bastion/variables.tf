@@ -40,3 +40,33 @@ variable "instance_type" {
   type    = string
   default = "t3.micro"
 }
+
+variable "instance_profile_name" {
+  description = "IAM instance profile attached to the Bastion host"
+  type        = string
+}
+
+variable "frontend_tg_arn" {
+  description = "Frontend ALB target group ARN for health checks"
+  type        = string
+}
+
+variable "backend_tg_arn" {
+  description = "Backend internal ALB target group ARN for health checks"
+  type        = string
+}
+
+variable "frontend_asg_name" {
+  description = "Frontend Auto Scaling Group name"
+  type        = string
+}
+
+variable "backend_asg_name" {
+  description = "Backend Auto Scaling Group name"
+  type        = string
+}
+
+variable "internal_alb_dns" {
+  description = "Internal backend ALB DNS name"
+  type        = string
+}

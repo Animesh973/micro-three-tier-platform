@@ -165,3 +165,8 @@ output "bastion_private_ip" {
   description = "Bastion private IP address"
   value       = module.bastion.bastion_private_ip
 }
+
+output "bastion_switch_service_hint" {
+  description = "Example command to inspect or switch between frontend and backend instances from Bastion"
+  value       = "ssh -A -i <key>.pem ubuntu@${module.bastion.bastion_public_ip}  # then run: switch-service status | connect frontend|backend | swap-ip"
+}

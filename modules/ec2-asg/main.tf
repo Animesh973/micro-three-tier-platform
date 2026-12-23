@@ -39,19 +39,20 @@ resource "aws_launch_template" "app" {
   user_data = base64encode(templatefile(
     "${path.module}/user_data.sh.tftpl",
     {
-      aws_region           = var.aws_region
-      environment          = var.environment
-      project_name         = var.project_name
-      service              = var.service
-      backend_upstream     = var.backend_upstream
-      efs_file_system_id   = var.efs_file_system_id
-      efs_access_point_id  = var.efs_access_point_id
-      sns_otp_topic_arn    = var.otp_topic_arn
-      repository_url       = var.repository_url
-      image_tag            = var.image_tag
-      users_table_name     = var.users_table_name
-      contracts_table_name = var.contracts_table_name
-      pdf_bucket_name      = var.pdf_bucket_name
+      aws_region             = var.aws_region
+      environment            = var.environment
+      project_name           = var.project_name
+      service                = var.service
+      backend_upstream       = var.backend_upstream
+      efs_file_system_id     = var.efs_file_system_id
+      efs_access_point_id    = var.efs_access_point_id
+      sns_otp_topic_arn      = var.otp_topic_arn
+      repository_url         = var.repository_url
+      image_tag              = var.image_tag
+      users_table_name       = var.users_table_name
+      contracts_table_name   = var.contracts_table_name
+      rate_limits_table_name = var.rate_limits_table_name
+      pdf_bucket_name        = var.pdf_bucket_name
     }
   ))
 
@@ -82,7 +83,7 @@ resource "aws_autoscaling_group" "app" {
   target_group_arns = [var.target_group_arn]
 
   health_check_type         = "ELB"
-  health_check_grace_period = 300
+  health_check_grace_period = 600
 
   launch_template {
     id      = aws_launch_template.app.id

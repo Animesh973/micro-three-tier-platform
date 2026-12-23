@@ -95,6 +95,12 @@ variable "contracts_table_name" {
   type        = string
 }
 
+variable "rate_limits_table_name" {
+  description = "DynamoDB rate limits table name"
+  type        = string
+  default     = ""
+}
+
 variable "pdf_bucket_name" {
   description = "S3 bucket used to store uploaded PDF files"
   type        = string

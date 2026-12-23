@@ -19,6 +19,10 @@ variable "contracts_table_arn" {
   type = string
 }
 
+variable "rate_limits_table_arn" {
+  type = string
+}
+
 variable "pdf_bucket_arn" {
   type = string
 }

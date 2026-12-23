@@ -1,0 +1,192 @@
+#!/bin/bash
+set -Eeuo pipefail
+
+exec > >(tee -a /var/log/veridox-bastion-bootstrap.log) 2>&1
+
+export DEBIAN_FRONTEND=noninteractive
+
+apt-get -o DPkg::Lock::Timeout=120 update
+apt-get -o DPkg::Lock::Timeout=120 install -y curl unzip jq
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$${TMP_DIR}"' EXIT
+curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "$${TMP_DIR}/awscliv2.zip"
+unzip -qo "$${TMP_DIR}/awscliv2.zip" -d "$${TMP_DIR}"
+"$${TMP_DIR}/aws/install" --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli --update
+
+cat >/etc/veridox-bastion.env <<'EOF'
+AWS_REGION="${aws_region}"
+PROJECT_NAME="${project_name}"
+ENVIRONMENT="${environment}"
+FRONTEND_TG_ARN="${frontend_tg_arn}"
+BACKEND_TG_ARN="${backend_tg_arn}"
+FRONTEND_ASG_NAME="${frontend_asg_name}"
+BACKEND_ASG_NAME="${backend_asg_name}"
+INTERNAL_ALB_DNS="${internal_alb_dns}"
+EOF
+chmod 0644 /etc/veridox-bastion.env
+
+cat >/usr/local/bin/switch-service <<'SCRIPT'
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ -f /etc/veridox-bastion.env ]; then
+  # shellcheck disable=SC1091
+  source /etc/veridox-bastion.env
+fi
+
+usage() {
+  cat <<USAGE
+Usage:
+  switch-service status
+      Show running frontend and backend EC2 instances, private IPs, and ALB target health.
+
+  switch-service ip <frontend|backend> [index]
+      Print the private IP of the running frontend or backend instance (default index: 0).
+
+  switch-service connect <frontend|backend> [index] [ssh-key-path]
+      SSH to the selected frontend or backend instance using its live private IP.
+      Uses ssh-agent by default if no key path (or SSH_KEY_PATH env var) is given.
+
+  switch-service health
+      Call the internal backend ALB /actuator/health endpoint directly from the bastion.
+
+  switch-service swap-ip <source-instance-id> <target-instance-id> <secondary-private-ip>
+      Reassign a SECONDARY private IPv4 address from source instance to target instance.
+      Both instances must be in the same VPC subnet (AWS VPC constraint).
+USAGE
+}
+
+get_instances_json() {
+  local service="$1"
+  aws ec2 describe-instances \
+    --region "$AWS_REGION" \
+    --filters \
+      "Name=tag:Project,Values=$PROJECT_NAME" \
+      "Name=tag:Service,Values=$service" \
+      "Name=instance-state-name,Values=running" \
+    --query "Reservations[].Instances[]" \
+    --output json
+}
+
+get_target_ip() {
+  local service="$1"
+  local idx="$${2:-0}"
+  get_instances_json "$service" | jq -r --argjson i "$idx" 'sort_by(.LaunchTime) | .[$i].PrivateIpAddress // empty'
+}
+
+cmd="$${1:-help}"
+case "$cmd" in
+  status)
+    echo "=== Frontend Instances ($FRONTEND_ASG_NAME) ==="
+    get_instances_json frontend | jq -r 'sort_by(.LaunchTime) | to_entries[] | "  [\(.key)] \(.value.InstanceId) | AZ=\(.value.Placement.AvailabilityZone) | Subnet=\(.value.SubnetId) | PrimaryIP=\(.value.PrivateIpAddress) | SecondaryIPs=\([.value.NetworkInterfaces[].PrivateIpAddresses[] | select(.Primary == false) | .PrivateIpAddress] | join(","))"'
+    echo ""
+    echo "=== Backend Instances ($BACKEND_ASG_NAME) ==="
+    get_instances_json backend | jq -r 'sort_by(.LaunchTime) | to_entries[] | "  [\(.key)] \(.value.InstanceId) | AZ=\(.value.Placement.AvailabilityZone) | Subnet=\(.value.SubnetId) | PrimaryIP=\(.value.PrivateIpAddress) | SecondaryIPs=\([.value.NetworkInterfaces[].PrivateIpAddresses[] | select(.Primary == false) | .PrivateIpAddress] | join(","))"'
+    echo ""
+    echo "=== Frontend Target Group Health ==="
+    aws elbv2 describe-target-health --region "$AWS_REGION" --target-group-arn "$FRONTEND_TG_ARN" \
+      --query 'TargetHealthDescriptions[].{Target:Target.Id,Port:Target.Port,State:TargetHealth.State,Reason:TargetHealth.Reason,Description:TargetHealth.Description}' \
+      --output table
+    echo ""
+    echo "=== Backend Target Group Health ==="
+    aws elbv2 describe-target-health --region "$AWS_REGION" --target-group-arn "$BACKEND_TG_ARN" \
+      --query 'TargetHealthDescriptions[].{Target:Target.Id,Port:Target.Port,State:TargetHealth.State,Reason:TargetHealth.Reason,Description:TargetHealth.Description}' \
+      --output table
+    ;;
+
+  ip)
+    service="$${2:-}"
+    idx="$${3:-0}"
+    if [[ "$service" != "frontend" && "$service" != "backend" ]]; then
+      echo "ERROR: Service must be 'frontend' or 'backend'." >&2
+      exit 1
+    fi
+    ip="$(get_target_ip "$service" "$idx")"
+    if [ -z "$ip" ]; then
+      echo "ERROR: No running $service instance found at index $idx." >&2
+      exit 1
+    fi
+    echo "$ip"
+    ;;
+
+  connect)
+    service="$${2:-}"
+    idx="$${3:-0}"
+    key_path="$${4:-$${SSH_KEY_PATH:-}}"
+    if [[ "$service" != "frontend" && "$service" != "backend" ]]; then
+      echo "ERROR: Service must be 'frontend' or 'backend'." >&2
+      exit 1
+    fi
+    ip="$(get_target_ip "$service" "$idx")"
+    if [ -z "$ip" ]; then
+      echo "ERROR: No running $service instance found at index $idx." >&2
+      exit 1
+    fi
+    echo "Switching SSH session to $service [$idx] ($ip)..."
+    if [ -n "$key_path" ]; then
+      exec ssh -i "$key_path" -o StrictHostKeyChecking=accept-new "ubuntu@$ip"
+    else
+      exec ssh -o StrictHostKeyChecking=accept-new "ubuntu@$ip"
+    fi
+    ;;
+
+  health)
+    echo "Checking internal backend ALB: http://$INTERNAL_ALB_DNS:8081/actuator/health"
+    curl -i -sS --max-time 10 "http://$INTERNAL_ALB_DNS:8081/actuator/health"
+    echo ""
+    ;;
+
+  swap-ip)
+    src_id="$${2:-}"
+    dst_id="$${3:-}"
+    sec_ip="$${4:-}"
+    if [[ -z "$src_id" || -z "$dst_id" || -z "$sec_ip" ]]; then
+      usage >&2
+      exit 1
+    fi
+
+    src_json="$(aws ec2 describe-instances --region "$AWS_REGION" --instance-ids "$src_id" --query 'Reservations[0].Instances[0]' --output json)"
+    dst_json="$(aws ec2 describe-instances --region "$AWS_REGION" --instance-ids "$dst_id" --query 'Reservations[0].Instances[0]' --output json)"
+
+    src_subnet="$(echo "$src_json" | jq -r '.SubnetId')"
+    dst_subnet="$(echo "$dst_json" | jq -r '.SubnetId')"
+    src_eni="$(echo "$src_json" | jq -r '.NetworkInterfaces[0].NetworkInterfaceId')"
+    dst_eni="$(echo "$dst_json" | jq -r '.NetworkInterfaces[0].NetworkInterfaceId')"
+
+    if [ "$src_subnet" != "$dst_subnet" ]; then
+      echo "ERROR: Source subnet ($src_subnet) != target subnet ($dst_subnet). AWS only allows reassigning a secondary private IP within the same subnet." >&2
+      exit 1
+    fi
+
+    is_primary="$(echo "$src_json" | jq -r --arg ip "$sec_ip" '[.NetworkInterfaces[0].PrivateIpAddresses[] | select(.PrivateIpAddress == $ip) | .Primary][0] // "missing"')"
+    if [ "$is_primary" = "true" ]; then
+      echo "ERROR: $sec_ip is the PRIMARY private IP of $src_id and cannot be reassigned in place. Assign a secondary private IP first." >&2
+      exit 1
+    elif [ "$is_primary" = "missing" ]; then
+      echo "INFO: $sec_ip is not currently attached to $src_id; proceeding with --allow-reassignment to $dst_id ($dst_eni)."
+    fi
+
+    aws ec2 assign-private-ip-addresses \
+      --region "$AWS_REGION" \
+      --network-interface-id "$dst_eni" \
+      --private-ip-addresses "$sec_ip" \
+      --allow-reassignment
+
+    echo "SUCCESS: Assigned secondary private IP $sec_ip to $dst_id ($dst_eni)."
+    ;;
+
+  help|--help|-h)
+    usage
+    ;;
+
+  *)
+    echo "Unknown command: $cmd" >&2
+    usage >&2
+    exit 1
+    ;;
+esac
+SCRIPT
+
+chmod 0755 /usr/local/bin/switch-service
+echo "Veridox bastion bootstrap completed successfully."

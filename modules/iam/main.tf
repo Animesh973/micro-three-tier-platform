@@ -144,14 +144,17 @@ resource "aws_iam_role_policy" "backend_dynamodb" {
           "dynamodb:PutItem",
           "dynamodb:UpdateItem",
           "dynamodb:DeleteItem",
-          "dynamodb:Query"
+          "dynamodb:Query",
+          "dynamodb:Scan"
         ]
 
         Resource = [
           var.users_table_arn,
           "${var.users_table_arn}/index/*",
           var.contracts_table_arn,
-          "${var.contracts_table_arn}/index/*"
+          "${var.contracts_table_arn}/index/*",
+          var.rate_limits_table_arn,
+          "${var.rate_limits_table_arn}/index/*"
         ]
       }
     ]
@@ -175,6 +178,15 @@ resource "aws_iam_role_policy" "backend_s3" {
         Effect = "Allow"
 
         Action = [
+          "s3:ListBucket"
+        ]
+
+        Resource = var.pdf_bucket_arn
+      },
+      {
+        Effect = "Allow"
+
+        Action = [
           "s3:GetObject",
           "s3:PutObject",
           "s3:DeleteObject"
@@ -184,4 +196,59 @@ resource "aws_iam_role_policy" "backend_s3" {
       }
     ]
   })
+}
+
+
+# --------------------------------------------------
+# BASTION IAM ROLE (SERVICE DISCOVERY & IP SWITCHING)
+# --------------------------------------------------
+
+resource "aws_iam_role" "bastion" {
+  name               = "${var.project_name}-bastion-role"
+  assume_role_policy = data.aws_iam_policy_document.ec2_assume_role.json
+}
+
+resource "aws_iam_role_policy_attachment" "bastion_ssm" {
+  role       = aws_iam_role.bastion.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+resource "aws_iam_role_policy" "bastion_ops" {
+  name = "${var.project_name}-bastion-ops"
+  role = aws_iam_role.bastion.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+
+    Statement = [
+      {
+        Sid    = "DiscoverInstancesAndHealth"
+        Effect = "Allow"
+        Action = [
+          "ec2:DescribeInstances",
+          "ec2:DescribeNetworkInterfaces",
+          "ec2:DescribeSubnets",
+          "autoscaling:DescribeAutoScalingGroups",
+          "elasticloadbalancing:DescribeTargetHealth",
+          "elasticloadbalancing:DescribeTargetGroups",
+          "ssm:DescribeInstanceInformation"
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "SwitchSecondaryPrivateIp"
+        Effect = "Allow"
+        Action = [
+          "ec2:AssignPrivateIpAddresses",
+          "ec2:UnassignPrivateIpAddresses"
+        ]
+        Resource = "*"
+      }
+    ]
+  })
+}
+
+resource "aws_iam_instance_profile" "bastion" {
+  name = "${var.project_name}-bastion-instance-profile"
+  role = aws_iam_role.bastion.name
 }
