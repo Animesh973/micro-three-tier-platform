@@ -159,6 +159,15 @@ case "$cmd" in
       exit 1
     fi
 
+    already_on_dst="$(echo "$dst_json" | jq -r --arg ip "$sec_ip" '[.NetworkInterfaces[0].PrivateIpAddresses[] | select(.PrivateIpAddress == $ip) | .Primary][0] // "missing"')"
+    if [ "$already_on_dst" = "true" ]; then
+      echo "ERROR: $sec_ip is the PRIMARY private IP of $dst_id; skipping." >&2
+      exit 1
+    elif [ "$already_on_dst" = "false" ]; then
+      echo "SKIP: Secondary private IP $sec_ip is already assigned to $dst_id ($dst_eni)."
+      exit 0
+    fi
+
     is_primary="$(echo "$src_json" | jq -r --arg ip "$sec_ip" '[.NetworkInterfaces[0].PrivateIpAddresses[] | select(.PrivateIpAddress == $ip) | .Primary][0] // "missing"')"
     if [ "$is_primary" = "true" ]; then
       echo "ERROR: $sec_ip is the PRIMARY private IP of $src_id and cannot be reassigned in place. Assign a secondary private IP first." >&2

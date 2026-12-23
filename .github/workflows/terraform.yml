@@ -83,6 +83,10 @@ jobs:
       - name: Terraform Validate
         run: terraform validate
 
+      - name: Reconcile existing DEV security group rules
+        if: github.event_name != 'pull_request'
+        run: bash scripts/reconcile-sg-rules.sh dev "${{ env.AWS_REGION }}" "environments/dev.tfvars"
+
       - name: Plan Dev
         run: |
           terraform plan -input=false -no-color \
@@ -168,6 +172,9 @@ jobs:
 
       - name: Select PROD workspace
         run: terraform workspace select prod || terraform workspace new prod
+
+      - name: Reconcile existing PROD security group rules
+        run: bash scripts/reconcile-sg-rules.sh prod "${{ env.AWS_REGION }}" "environments/prod.tfvars"
 
       - name: Plan Prod
         run: |
