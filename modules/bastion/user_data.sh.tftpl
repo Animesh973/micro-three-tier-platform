@@ -6,7 +6,7 @@ exec > >(tee -a /var/log/veridox-bastion-bootstrap.log) 2>&1
 export DEBIAN_FRONTEND=noninteractive
 
 apt-get -o DPkg::Lock::Timeout=120 update
-apt-get -o DPkg::Lock::Timeout=120 install -y curl unzip jq
+apt-get -o DPkg::Lock::Timeout=120 install -y curl unzip jq nginx
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$${TMP_DIR}"' EXIT
@@ -23,8 +23,36 @@ BACKEND_TG_ARN="${backend_tg_arn}"
 FRONTEND_ASG_NAME="${frontend_asg_name}"
 BACKEND_ASG_NAME="${backend_asg_name}"
 INTERNAL_ALB_DNS="${internal_alb_dns}"
+GRAFANA_PRIVATE_IP="${grafana_private_ip}"
 EOF
 chmod 0644 /etc/veridox-bastion.env
+
+# Configure Nginx reverse proxy to expose private Grafana UI on port 3000
+cat >/etc/nginx/sites-available/grafana <<'NGINX_CONF'
+server {
+    listen 3000;
+    server_name _;
+
+    location / {
+        proxy_pass http://__GRAFANA_PRIVATE_IP__:3000;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # WebSocket support for Grafana Live
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
+NGINX_CONF
+sed -i "s|__GRAFANA_PRIVATE_IP__|${grafana_private_ip}|g" /etc/nginx/sites-available/grafana
+ln -sf /etc/nginx/sites-available/grafana /etc/nginx/sites-enabled/grafana
+rm -f /etc/nginx/sites-enabled/default
+nginx -t
+systemctl enable nginx
+systemctl restart nginx
 
 cat >/usr/local/bin/switch-service <<'SCRIPT'
 #!/usr/bin/env bash
