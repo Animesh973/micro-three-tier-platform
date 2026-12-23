@@ -3,7 +3,7 @@
 # UBUNTU PATCH BASELINE
 # --------------------------------------------------
 
-resource "aws_ssm_patch_baseline" "amazon_linux" {
+resource "aws_ssm_patch_baseline" "ubuntu" {
   name             = "${var.project_name}-${var.environment}-ubuntu-patch-baseline"
   operating_system = "UBUNTU"
 
@@ -30,7 +30,7 @@ resource "aws_ssm_patch_baseline" "amazon_linux" {
 # --------------------------------------------------
 
 resource "aws_ssm_patch_group" "this" {
-  baseline_id = aws_ssm_patch_baseline.amazon_linux.id
+  baseline_id = aws_ssm_patch_baseline.ubuntu.id
   patch_group = "${var.project_name}-${var.environment}-ubuntu"
 }
 

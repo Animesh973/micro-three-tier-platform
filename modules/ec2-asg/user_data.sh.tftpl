@@ -368,3 +368,17 @@ if [ "$${healthy}" != "true" ]; then
 fi
 
 log "Veridox $${SERVICE} bootstrap completed successfully"
+
+# Install monitoring agents only when enabled.
+if [ "${install_node_exporter}" = "true" ]; then
+  docker rm -f node-exporter >/dev/null 2>&1 || true
+
+  docker run -d \
+    --name node-exporter \
+    --restart unless-stopped \
+    --network host \
+    --pid host \
+    -v "/:/host:ro,rslave" \
+    prom/node-exporter:v1.9.1 \
+    --path.rootfs=/host
+fi

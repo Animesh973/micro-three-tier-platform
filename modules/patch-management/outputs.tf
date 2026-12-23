@@ -1,6 +1,6 @@
 output "patch_baseline_id" {
   description = "Patch baseline ID"
-  value       = aws_ssm_patch_baseline.amazon_linux.id
+  value       = aws_ssm_patch_baseline.ubuntu.id
 }
 
 output "maintenance_window_id" {
