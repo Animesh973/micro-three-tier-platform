@@ -263,6 +263,7 @@ module "bastion" {
   frontend_asg_name     = module.frontend_asg.autoscaling_group_name
   backend_asg_name      = module.backend_asg.autoscaling_group_name
   internal_alb_dns      = module.alb.internal_alb_dns_name
+  grafana_private_ip    = module.monitoring.grafana_private_ip
 
   key_pair_name = var.key_pair_name
   instance_type = "t3.micro"

@@ -195,6 +195,11 @@ output "grafana_private_ip" {
   value       = module.monitoring.grafana_private_ip
 }
 
+output "grafana_bastion_url" {
+  description = "Grafana UI URL proxied through the Bastion public IP (restricted to ssh_allowed_cidr)"
+  value       = "http://${module.bastion.bastion_public_ip}:3000"
+}
+
 output "grafana_ssm_port_forward_hint" {
   description = "Access Grafana UI securely via SSM Session Manager port forwarding"
   value       = "aws ssm start-session --region ${var.aws_region} --target ${module.monitoring.grafana_instance_id} --document-name AWS-StartPortForwardingSession --parameters '{\"portNumber\":[\"3000\"],\"localPortNumber\":[\"3000\"]}'"
