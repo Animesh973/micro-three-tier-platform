@@ -30,10 +30,27 @@ resource "aws_instance" "bastion" {
   key_name                    = var.key_pair_name
   associate_public_ip_address = true
 
+  iam_instance_profile = var.instance_profile_name
+
   metadata_options {
-    http_endpoint = "enabled"
-    http_tokens   = "required"
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 2
   }
+
+  user_data = base64encode(templatefile(
+    "${path.module}/user_data.sh.tftpl",
+    {
+      aws_region        = var.aws_region
+      project_name      = var.project_name
+      environment       = var.environment
+      frontend_tg_arn   = var.frontend_tg_arn
+      backend_tg_arn    = var.backend_tg_arn
+      frontend_asg_name = var.frontend_asg_name
+      backend_asg_name  = var.backend_asg_name
+      internal_alb_dns  = var.internal_alb_dns
+    }
+  ))
 
   root_block_device {
     volume_size           = 8

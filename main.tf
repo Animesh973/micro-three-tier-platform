@@ -68,9 +68,10 @@ module "iam" {
   environment   = var.environment
   otp_topic_arn = module.notifications.otp_topic_arn
 
-  users_table_arn     = module.dynamodb.users_table_arn
-  contracts_table_arn = module.dynamodb.contracts_table_arn
-  pdf_bucket_arn      = module.s3.bucket_arn
+  users_table_arn       = module.dynamodb.users_table_arn
+  contracts_table_arn   = module.dynamodb.contracts_table_arn
+  rate_limits_table_arn = module.dynamodb.rate_limits_table_arn
+  pdf_bucket_arn        = module.s3.bucket_arn
 }
 
 module "alb" {
@@ -95,7 +96,7 @@ module "frontend_asg" {
   aws_region           = var.aws_region
   environment          = var.environment
   service              = "frontend"
-  backend_upstream     = var.backend_private_dns
+  backend_upstream     = "${module.alb.internal_alb_dns_name}:8081"
   users_table_name     = module.dynamodb.users_table_name
   contracts_table_name = module.dynamodb.contracts_table_name
   pdf_bucket_name      = module.s3.bucket_name
@@ -129,20 +130,21 @@ module "backend_asg" {
   private_subnet_ids = module.vpc.private_subnet_ids
   ec2_sg_id          = module.security.backend_ec2_sg_id
 
-  instance_profile_name = module.iam.backend_instance_profile_name
-  target_group_arn      = module.alb.backend_target_group_arn
-  users_table_name      = module.dynamodb.users_table_name
-  contracts_table_name  = module.dynamodb.contracts_table_name
-  pdf_bucket_name       = module.s3.bucket_name
-  efs_file_system_id    = module.efs.file_system_id
-  efs_access_point_id   = module.efs.access_point_id
-  otp_topic_arn         = module.notifications.otp_topic_arn
-  repository_url        = module.ecr.repository_url
-  image_tag             = var.image_tag
-  instance_type         = var.instance_type
-  desired_capacity      = var.desired_capacity
-  min_size              = var.min_size
-  max_size              = var.max_size
+  instance_profile_name  = module.iam.backend_instance_profile_name
+  target_group_arn       = module.alb.backend_target_group_arn
+  users_table_name       = module.dynamodb.users_table_name
+  contracts_table_name   = module.dynamodb.contracts_table_name
+  rate_limits_table_name = module.dynamodb.rate_limits_table_name
+  pdf_bucket_name        = module.s3.bucket_name
+  efs_file_system_id     = module.efs.file_system_id
+  efs_access_point_id    = module.efs.access_point_id
+  otp_topic_arn          = module.notifications.otp_topic_arn
+  repository_url         = module.ecr.repository_url
+  image_tag              = var.image_tag
+  instance_type          = var.instance_type
+  desired_capacity       = var.desired_capacity
+  min_size               = var.min_size
+  max_size               = var.max_size
 }
 
 module "notifications" {
@@ -248,14 +250,19 @@ module "s3" {
 module "bastion" {
   source = "./modules/bastion"
 
-  project_name     = local.deployment_name
-  environment      = var.environment
-  aws_region       = var.aws_region
-  ssh_allowed_cidr = var.ssh_allowed_cidr
-  vpc_id           = module.vpc.vpc_id
-  public_subnet_id = module.vpc.public_subnet_ids[0]
-
-  bastion_sg_id = module.security.bastion_sg_id
+  project_name          = local.deployment_name
+  environment           = var.environment
+  aws_region            = var.aws_region
+  ssh_allowed_cidr      = var.ssh_allowed_cidr
+  vpc_id                = module.vpc.vpc_id
+  public_subnet_id      = module.vpc.public_subnet_ids[0]
+  bastion_sg_id         = module.security.bastion_sg_id
+  instance_profile_name = module.iam.bastion_instance_profile_name
+  frontend_tg_arn       = module.alb.frontend_target_group_arn
+  backend_tg_arn        = module.alb.backend_target_group_arn
+  frontend_asg_name     = module.frontend_asg.autoscaling_group_name
+  backend_asg_name      = module.backend_asg.autoscaling_group_name
+  internal_alb_dns      = module.alb.internal_alb_dns_name
 
   key_pair_name = var.key_pair_name
   instance_type = "t3.micro"

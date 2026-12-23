@@ -40,6 +40,7 @@ REPOSITORY_URL="${repository_url}"
 IMAGE_TAG="${image_tag}"
 USERS_TABLE="${users_table_name}"
 CONTRACTS_TABLE="${contracts_table_name}"
+RATE_LIMITS_TABLE="${rate_limits_table_name}"
 PDF_S3_BUCKET="${pdf_bucket_name}"
 
 export DEBIAN_FRONTEND=noninteractive
@@ -96,7 +97,7 @@ mkdir -p /opt/veridox
 # 3. Mount EFS for backend service using NFS
 # --------------------------------------------------
 
-if [ "$${SERVICE}" = "backend" ]; then
+if [ "$${SERVICE}" = "backend" ] && [ -n "$${EFS_ID}" ]; then
   log "Step 3/9: Installing nfs-common and mounting EFS ($${EFS_ID})"
   for attempt in {1..5}; do
     if apt-get -o DPkg::Lock::Timeout=120 install -y nfs-common; then
@@ -138,7 +139,7 @@ if [ "$${SERVICE}" = "backend" ]; then
   mountpoint -q /mnt/veridox/pdfs
   log "Step 3/9: EFS mounted successfully using NFS 4.1"
 else
-  log "Step 3/9: Skipping EFS mount for frontend service"
+  log "Step 3/9: Skipping EFS mount (service=$${SERVICE}, efs_id=$${EFS_ID:-none}; PDFs are stored in S3)"
 fi
 
 # --------------------------------------------------
@@ -226,25 +227,26 @@ done
 # 7. Deploy backend service
 # --------------------------------------------------
 
-if [ "$${SERVICE}" = "backend" ]; then
+if [ "$${SERVICE}" = "backend" ] && [ -n "$${EFS_ID}" ]; then
   log "Step 7/9: Loading backend SSM parameters"
 
   JWT_SECRET="$(get_parameter jwt_secret)"
   APP_FRONTEND_URL="$(get_parameter app_frontend_url)"
 
   DOCKER_ENV_ARGS=(
-  --env "SERVER_PORT=8081"
-  --env "SERVER_FORWARD_HEADERS_STRATEGY=framework"
-  --env "AWS_REGION=$${REGION}"
-  --env "SNS_OTP_TOPIC_ARN=$${SNS_OTP_TOPIC_ARN}"
-  --env "DYNAMODB_USERS_TABLE=$${USERS_TABLE}"
-  --env "DYNAMODB_CONTRACTS_TABLE=$${CONTRACTS_TABLE}"
-  --env "PDF_S3_BUCKET=$${PDF_S3_BUCKET}"
-  --env "JWT_SECRET=$${JWT_SECRET}"
-  --env "APP_FRONTEND_URL=$${APP_FRONTEND_URL}"
-  --env "TESSDATA_PATH=/app/tessdata"
-  --env "PDF_STORAGE_PATH=/mnt/veridox/pdfs"
-)
+    --env "SERVER_PORT=8081"
+    --env "SERVER_FORWARD_HEADERS_STRATEGY=framework"
+    --env "AWS_REGION=$${REGION}"
+    --env "SNS_OTP_TOPIC_ARN=$${SNS_OTP_TOPIC_ARN}"
+    --env "DYNAMODB_USERS_TABLE=$${USERS_TABLE}"
+    --env "DYNAMODB_CONTRACTS_TABLE=$${CONTRACTS_TABLE}"
+    --env "DYNAMODB_RATE_LIMITS_TABLE=$${RATE_LIMITS_TABLE}"
+    --env "PDF_S3_BUCKET=$${PDF_S3_BUCKET}"
+    --env "JWT_SECRET=$${JWT_SECRET}"
+    --env "APP_FRONTEND_URL=$${APP_FRONTEND_URL}"
+    --env "TESSDATA_PATH=/app/tessdata"
+    --env "PDF_STORAGE_PATH=/mnt/veridox/pdfs"
+  )
 
   # Only pass optional parameters when non-empty so Spring Boot keeps its defaults
   add_optional_env() {
@@ -283,12 +285,17 @@ if [ "$${SERVICE}" = "backend" ]; then
   log "Step 7/9: Starting backend container veridox-backend (instance=$${INSTANCE_ID})"
   docker rm -f veridox-backend >/dev/null 2>&1 || true
 
+  VOLUME_ARGS=()
+  if [ -n "$${EFS_ID}" ] && mountpoint -q /mnt/veridox/pdfs; then
+    VOLUME_ARGS+=(--volume /mnt/veridox/pdfs:/mnt/veridox/pdfs)
+  fi
+
   docker run -d \
     --name veridox-backend \
     --restart unless-stopped \
     --publish 8081:8081 \
     "$${DOCKER_ENV_ARGS[@]}" \
-    --volume /mnt/veridox/pdfs:/mnt/veridox/pdfs \
+    "$${VOLUME_ARGS[@]}" \
     "$${IMAGE}"
 
   HEALTH_URL="http://127.0.0.1:8081/actuator/health"
