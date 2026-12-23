@@ -227,7 +227,7 @@ done
 # 7. Deploy backend service
 # --------------------------------------------------
 
-if [ "$${SERVICE}" = "backend" ] && [ -n "$${EFS_ID}" ]; then
+if [ "$${SERVICE}" = "backend" ]; then
   log "Step 7/9: Loading backend SSM parameters"
 
   JWT_SECRET="$(get_parameter jwt_secret)"
