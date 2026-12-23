@@ -102,8 +102,8 @@ resource "aws_instance" "grafana" {
     environment            = var.environment
     project_name           = var.project_name
     prometheus_private_ip  = aws_instance.monitoring.private_ip
-    ec2_dashboard_json     = file("${path.module}/dashboards/ec2-infrastructure.json")
-    backend_dashboard_json = file("${path.module}/dashboards/backend-application.json")
+    ec2_dashboard_json     = jsonencode(jsondecode(file("${path.module}/dashboards/ec2-infrastructure.json")))
+    backend_dashboard_json = jsonencode(jsondecode(file("${path.module}/dashboards/backend-application.json")))
   })
 
   user_data_replace_on_change = true
