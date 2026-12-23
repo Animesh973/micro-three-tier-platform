@@ -267,3 +267,17 @@ module "bastion" {
   key_pair_name = var.key_pair_name
   instance_type = "t3.micro"
 }
+module "monitoring" {
+  source = "./modules/monitoring"
+
+  project_name          = local.deployment_name
+  environment           = var.environment
+  aws_region            = var.aws_region
+  private_subnet_ids    = module.vpc.private_subnet_ids
+  monitoring_sg_id      = module.security.monitoring_ec2_sg_id
+  grafana_sg_id         = module.security.grafana_ec2_sg_id
+  instance_profile_name = module.iam.monitoring_instance_profile_name
+
+  instance_type         = "t3.small"
+  grafana_instance_type = "t3.micro"
+}

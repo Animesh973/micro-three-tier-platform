@@ -53,6 +53,7 @@ resource "aws_launch_template" "app" {
       contracts_table_name   = var.contracts_table_name
       rate_limits_table_name = var.rate_limits_table_name
       pdf_bucket_name        = var.pdf_bucket_name
+      install_node_exporter  = "true"
     }
   ))
 
@@ -65,6 +66,7 @@ resource "aws_launch_template" "app" {
       PatchGroup  = "${var.project_name}-${var.service}-patch-group"
       Environment = var.environment
       Service     = var.service
+      Role        = var.service
     }
   }
 
@@ -95,7 +97,16 @@ resource "aws_autoscaling_group" "app" {
     value               = "${var.project_name}-${var.service}-ec2"
     propagate_at_launch = true
   }
-
+  tag {
+    key                 = "Environment"
+    value               = var.environment
+    propagate_at_launch = true
+  }
+  tag {
+    key                 = "Role"
+    value               = var.service
+    propagate_at_launch = true
+  }
   tag {
     key                 = "PatchGroup"
     value               = "${var.project_name}-${var.service}-patch-group"

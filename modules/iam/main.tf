@@ -255,3 +255,57 @@ resource "aws_iam_instance_profile" "bastion" {
   name = "${var.project_name}-bastion-instance-profile"
   role = aws_iam_role.bastion.name
 }
+
+# Prometheus EC2 service discovery role
+resource "aws_iam_role" "monitoring" {
+  name = "${var.project_name}-monitoring-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = "sts:AssumeRole"
+
+        Principal = {
+          Service = "ec2.amazonaws.com"
+        }
+      }
+    ]
+  })
+
+  tags = {
+    Name = "${var.project_name}-monitoring-role"
+  }
+}
+resource "aws_iam_role_policy" "monitoring_discovery" {
+  name = "${var.project_name}-monitoring-discovery-policy"
+  role = aws_iam_role.monitoring.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+
+    Statement = [
+      {
+        Effect = "Allow"
+
+        Action = [
+          "ec2:DescribeInstances",
+          "ec2:DescribeAvailabilityZones",
+          "ec2:DescribeRegions"
+        ]
+
+        Resource = "*"
+      }
+    ]
+  })
+}
+
+resource "aws_iam_instance_profile" "monitoring" {
+  name = "${var.project_name}-monitoring-instance-profile"
+  role = aws_iam_role.monitoring.name
+}
+resource "aws_iam_role_policy_attachment" "monitoring_ssm" {
+  role       = aws_iam_role.monitoring.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}

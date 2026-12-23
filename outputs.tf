@@ -170,3 +170,32 @@ output "bastion_switch_service_hint" {
   description = "Example command to inspect or switch between frontend and backend instances from Bastion"
   value       = "ssh -A -i <key>.pem ubuntu@${module.bastion.bastion_public_ip}  # then run: switch-service status | connect frontend|backend | swap-ip"
 }
+
+# --------------------------------------------------
+# MONITORING OUTPUTS (PROMETHEUS + SEPARATE GRAFANA)
+# --------------------------------------------------
+
+output "prometheus_instance_id" {
+  description = "Prometheus EC2 instance ID"
+  value       = module.monitoring.prometheus_instance_id
+}
+
+output "prometheus_private_ip" {
+  description = "Prometheus EC2 private IP address"
+  value       = module.monitoring.prometheus_private_ip
+}
+
+output "grafana_instance_id" {
+  description = "Grafana EC2 instance ID"
+  value       = module.monitoring.grafana_instance_id
+}
+
+output "grafana_private_ip" {
+  description = "Grafana EC2 private IP address"
+  value       = module.monitoring.grafana_private_ip
+}
+
+output "grafana_ssm_port_forward_hint" {
+  description = "Access Grafana UI securely via SSM Session Manager port forwarding"
+  value       = "aws ssm start-session --region ${var.aws_region} --target ${module.monitoring.grafana_instance_id} --document-name AWS-StartPortForwardingSession --parameters '{\"portNumber\":[\"3000\"],\"localPortNumber\":[\"3000\"]}'"
+}

@@ -150,6 +150,14 @@ reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.ssm_from_bac
 reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.bastion_ssh"               "${PREFIX}-bastion-sg"      "false" "tcp" 22   22   "cidr"   "${SSH_ALLOWED_CIDR}"
 reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.frontend_ssh_from_bastion" "${PREFIX}-frontend-ec2-sg" "false" "tcp" 22   22   "ref_sg" "${PREFIX}-bastion-sg"
 reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.backend_ssh_from_bastion"  "${PREFIX}-backend-ec2-sg"  "false" "tcp" 22   22   "ref_sg" "${PREFIX}-bastion-sg"
+reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.frontend_node_exporter"    "${PREFIX}-frontend-ec2-sg" "false" "tcp" 9100 9100 "ref_sg" "${PREFIX}-monitoring-ec2-sg"
+reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.backend_node_exporter"     "${PREFIX}-backend-ec2-sg"  "false" "tcp" 9100 9100 "ref_sg" "${PREFIX}-monitoring-ec2-sg"
+reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.backend_prometheus_metrics" "${PREFIX}-backend-ec2-sg" "false" "tcp" 8081 8081 "ref_sg" "${PREFIX}-monitoring-ec2-sg"
+reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.prometheus_from_grafana"   "${PREFIX}-monitoring-ec2-sg" "false" "tcp" 9090 9090 "ref_sg" "${PREFIX}-grafana-ec2-sg"
+reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.prometheus_from_bastion"   "${PREFIX}-monitoring-ec2-sg" "false" "tcp" 9090 9090 "ref_sg" "${PREFIX}-bastion-sg"
+reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.grafana_from_bastion"      "${PREFIX}-grafana-ec2-sg"  "false" "tcp" 3000 3000 "ref_sg" "${PREFIX}-bastion-sg"
+reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.ssm_from_monitoring"       "${PREFIX}-ssm-endpoint-sg" "false" "tcp" 443  443  "ref_sg" "${PREFIX}-monitoring-ec2-sg"
+reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.ssm_from_grafana"          "${PREFIX}-ssm-endpoint-sg" "false" "tcp" 443  443  "ref_sg" "${PREFIX}-grafana-ec2-sg"
 
 # Egress rules (mirrors modules/security/main.tf)
 reconcile_rule "module.security.aws_vpc_security_group_egress_rule.public_alb_outbound"        "${PREFIX}-public-alb-sg"   "true"  "-1"  -1   -1   "cidr"   "0.0.0.0/0"
@@ -159,5 +167,7 @@ reconcile_rule "module.security.aws_vpc_security_group_egress_rule.backend_outbo
 reconcile_rule "module.security.aws_vpc_security_group_egress_rule.efs_outbound"               "${PREFIX}-efs-sg"          "true"  "-1"  -1   -1   "cidr"   "${VPC_CIDR}"
 reconcile_rule "module.security.aws_vpc_security_group_egress_rule.ssm_outbound"               "${PREFIX}-ssm-endpoint-sg" "true"  "-1"  -1   -1   "cidr"   "${VPC_CIDR}"
 reconcile_rule "module.security.aws_vpc_security_group_egress_rule.bastion_outbound"           "${PREFIX}-bastion-sg"      "true"  "-1"  -1   -1   "cidr"   "0.0.0.0/0"
+reconcile_rule "module.security.aws_vpc_security_group_egress_rule.monitoring_outbound"        "${PREFIX}-monitoring-ec2-sg" "true" "-1" -1   -1   "cidr"   "0.0.0.0/0"
+reconcile_rule "module.security.aws_vpc_security_group_egress_rule.grafana_outbound"           "${PREFIX}-grafana-ec2-sg"  "true"  "-1"  -1   -1   "cidr"   "0.0.0.0/0"
 
 echo "[reconcile] Completed successfully."

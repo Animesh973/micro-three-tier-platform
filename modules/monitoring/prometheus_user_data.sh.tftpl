@@ -1,0 +1,197 @@
+#!/bin/bash
+set -Eeuo pipefail
+
+exec > >(tee -a /var/log/veridox-prometheus-bootstrap.log) 2>&1
+
+log() {
+  echo "[$(date -u +"%Y-%m-%dT%H:%M:%SZ")] [prometheus] $*"
+}
+
+REGION="${aws_region}"
+ENVIRONMENT="${environment}"
+PROJECT="${project_name}"
+
+export DEBIAN_FRONTEND=noninteractive
+
+log "Starting Prometheus bootstrap (project=$${PROJECT}, env=$${ENVIRONMENT}, region=$${REGION})"
+
+for attempt in {1..5}; do
+  if apt-get -o DPkg::Lock::Timeout=120 update && \
+     apt-get -o DPkg::Lock::Timeout=120 install -y docker.io curl ca-certificates; then
+    break
+  fi
+  if [ "$${attempt}" -eq 5 ]; then
+    log "ERROR: Failed to install base packages after 5 attempts."
+    exit 1
+  fi
+  sleep 15
+done
+
+# Install Docker Compose v2 plugin (fallback to Ubuntu package if unavailable)
+if ! docker compose version >/dev/null 2>&1; then
+  apt-get -o DPkg::Lock::Timeout=120 install -y docker-compose-v2 || \
+  apt-get -o DPkg::Lock::Timeout=120 install -y docker-compose-plugin || true
+fi
+
+systemctl enable docker
+systemctl start docker
+
+mkdir -p /opt/prometheus
+cd /opt/prometheus
+
+cat > alerts.yml <<'ALERTS'
+groups:
+  - name: veridox-infrastructure-alerts
+    interval: 30s
+    rules:
+      - alert: InstanceDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Target {{ $labels.job }} down on {{ $labels.instance }}"
+          description: "{{ $labels.job }} ({{ $labels.instance }}) has been unreachable for more than 2 minutes."
+
+      - alert: HighCPUUtilization
+        expr: 100 - (avg by (instance, role) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High CPU on {{ $labels.role }} ({{ $labels.instance }})"
+          description: "CPU utilization has exceeded 80% for 5 minutes."
+
+      - alert: HighMemoryUtilization
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High memory on {{ $labels.role }} ({{ $labels.instance }})"
+          description: "Memory utilization has exceeded 85% for 5 minutes."
+
+      - alert: LowDiskSpace
+        expr: (1 - (node_filesystem_avail_bytes{mountpoint="/",fstype!="tmpfs"} / node_filesystem_size_bytes{mountpoint="/",fstype!="tmpfs"})) * 100 > 85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Low disk space on {{ $labels.role }} ({{ $labels.instance }})"
+          description: "Root filesystem usage is above 85%."
+
+      - alert: BackendHighHttp5xxRate
+        expr: (100 * (sum(rate(http_server_requests_seconds_count{job="spring-boot",status=~"5.."}[5m])) or vector(0)) / clamp_min(sum(rate(http_server_requests_seconds_count{job="spring-boot"}[5m])), 0.001)) > 5
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High HTTP 5xx error rate on Veridox backend"
+          description: "More than 5% of HTTP requests returned 5xx errors over the last 5 minutes."
+
+      - alert: BackendHighLatency
+        expr: (sum(rate(http_server_requests_seconds_sum{job="spring-boot"}[5m])) / clamp_min(sum(rate(http_server_requests_seconds_count{job="spring-boot"}[5m])), 0.001)) > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High average HTTP latency on Veridox backend"
+          description: "Average backend HTTP latency has exceeded 2 seconds for 5 minutes."
+ALERTS
+
+cat > prometheus.yml <<EOF
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: node-exporter
+    ec2_sd_configs:
+      - region: $${REGION}
+        port: 9100
+        filters:
+          - name: instance-state-name
+            values: ["running"]
+          - name: tag:Project
+            values: ["$${PROJECT}"]
+          - name: tag:Environment
+            values: ["$${ENVIRONMENT}"]
+    relabel_configs:
+      - source_labels: [__meta_ec2_tag_Role]
+        regex: "frontend|backend"
+        action: keep
+      - source_labels: [__meta_ec2_private_ip]
+        target_label: instance
+      - source_labels: [__meta_ec2_tag_Role]
+        target_label: role
+
+  - job_name: spring-boot
+    metrics_path: /actuator/prometheus
+    ec2_sd_configs:
+      - region: $${REGION}
+        port: 8081
+        filters:
+          - name: instance-state-name
+            values: ["running"]
+          - name: tag:Project
+            values: ["$${PROJECT}"]
+          - name: tag:Environment
+            values: ["$${ENVIRONMENT}"]
+          - name: tag:Role
+            values: ["backend"]
+    relabel_configs:
+      - source_labels: [__meta_ec2_private_ip]
+        target_label: instance
+EOF
+
+cat > docker-compose.yml <<'COMPOSE'
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    container_name: prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+
+volumes:
+  prometheus_data:
+COMPOSE
+
+if docker compose version >/dev/null 2>&1; then
+  docker compose up -d
+else
+  docker run -d \
+    --name prometheus \
+    --restart unless-stopped \
+    -p 9090:9090 \
+    -v /opt/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro \
+    -v /opt/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro \
+    -v prometheus_data:/prometheus \
+    prom/prometheus:v3.5.0 \
+    --config.file=/etc/prometheus/prometheus.yml \
+    --storage.tsdb.path=/prometheus \
+    --storage.tsdb.retention.time=15d
+fi
+
+for attempt in $(seq 1 20); do
+  if curl -fsS http://127.0.0.1:9090/-/ready >/dev/null 2>&1; then
+    log "Prometheus is READY on port 9090 (attempt $${attempt})"
+    exit 0
+  fi
+  sleep 3
+done
+
+log "ERROR: Prometheus did not become ready in time."
+docker logs --tail 100 prometheus || true
+exit 1

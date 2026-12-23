@@ -1,0 +1,277 @@
+#!/bin/bash
+set -Eeuo pipefail
+
+exec > >(tee -a /var/log/veridox-grafana-bootstrap.log) 2>&1
+
+log() {
+  echo "[$(date -u +"%Y-%m-%dT%H:%M:%SZ")] [grafana] $*"
+}
+
+REGION="${aws_region}"
+ENVIRONMENT="${environment}"
+PROJECT="${project_name}"
+PROMETHEUS_URL="http://${prometheus_private_ip}:9090"
+
+export DEBIAN_FRONTEND=noninteractive
+
+log "Starting Grafana bootstrap (project=$${PROJECT}, env=$${ENVIRONMENT}, prometheus=$${PROMETHEUS_URL})"
+
+for attempt in {1..5}; do
+  if apt-get -o DPkg::Lock::Timeout=120 update && \
+     apt-get -o DPkg::Lock::Timeout=120 install -y docker.io curl openssl ca-certificates; then
+    break
+  fi
+  if [ "$${attempt}" -eq 5 ]; then
+    log "ERROR: Failed to install base packages after 5 attempts."
+    exit 1
+  fi
+  sleep 15
+done
+
+if ! docker compose version >/dev/null 2>&1; then
+  apt-get -o DPkg::Lock::Timeout=120 install -y docker-compose-v2 || \
+  apt-get -o DPkg::Lock::Timeout=120 install -y docker-compose-plugin || true
+fi
+
+systemctl enable docker
+systemctl start docker
+
+mkdir -p /opt/grafana/provisioning/datasources \
+         /opt/grafana/provisioning/dashboards \
+         /opt/grafana/provisioning/alerting \
+         /opt/grafana/dashboards
+cd /opt/grafana
+
+if [ ! -f /root/grafana-admin-password ]; then
+  openssl rand -hex 24 > /root/grafana-admin-password
+  chmod 600 /root/grafana-admin-password
+fi
+GRAFANA_PASSWORD="$(cat /root/grafana-admin-password)"
+
+cat > .env <<EOF
+GRAFANA_ADMIN_USER=admin
+GRAFANA_ADMIN_PASSWORD=$${GRAFANA_PASSWORD}
+EOF
+chmod 600 .env
+
+# Provision Prometheus data source automatically
+cat > provisioning/datasources/prometheus.yml <<EOF
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: $${PROMETHEUS_URL}
+    isDefault: true
+    editable: true
+EOF
+
+# Provision dashboard provider pointing to /var/lib/grafana/dashboards
+cat > provisioning/dashboards/veridox.yml <<'DASHPROV'
+apiVersion: 1
+providers:
+  - name: Veridox
+    orgId: 1
+    folder: Veridox
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards
+DASHPROV
+
+cat > dashboards/ec2-infrastructure.json <<'EC2DASH'
+${ec2_dashboard_json}
+EC2DASH
+
+cat > dashboards/backend-application.json <<'APPDASH'
+${backend_dashboard_json}
+APPDASH
+
+# Provision Grafana unified alerting rules (CPU, memory, disk, app down, HTTP 5xx)
+cat > provisioning/alerting/alerts.yml <<'GRAFANA_ALERTS'
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: veridox-alerts
+    folder: Veridox
+    interval: 1m
+    rules:
+      - uid: veridox-instance-down
+        title: Instance Down
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: up == 0
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { params: [0], type: gt }
+                  operator: { type: and }
+                  reducer: { type: last }
+              refId: C
+        for: 2m
+        annotations:
+          summary: "Monitoring target is down"
+        labels:
+          severity: critical
+
+      - uid: veridox-high-cpu
+        title: High EC2 CPU (> 80%)
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: 100 - (avg by (instance, role) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { params: [80], type: gt }
+                  operator: { type: and }
+                  reducer: { type: last }
+              refId: C
+        for: 5m
+        annotations:
+          summary: "EC2 CPU utilization exceeded 80%"
+        labels:
+          severity: warning
+
+      - uid: veridox-high-memory
+        title: High EC2 Memory (> 85%)
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { params: [85], type: gt }
+                  operator: { type: and }
+                  reducer: { type: last }
+              refId: C
+        for: 5m
+        annotations:
+          summary: "EC2 memory utilization exceeded 85%"
+        labels:
+          severity: warning
+
+      - uid: veridox-low-disk
+        title: Low EC2 Root Disk (> 85% used)
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: (1 - (node_filesystem_avail_bytes{mountpoint="/",fstype!="tmpfs"} / node_filesystem_size_bytes{mountpoint="/",fstype!="tmpfs"})) * 100
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { params: [85], type: gt }
+                  operator: { type: and }
+                  reducer: { type: last }
+              refId: C
+        for: 5m
+        annotations:
+          summary: "EC2 root disk usage exceeded 85%"
+        labels:
+          severity: warning
+
+      - uid: veridox-backend-5xx
+        title: Backend High HTTP 5xx Rate (> 5%)
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              expr: 100 * (sum(rate(http_server_requests_seconds_count{job="spring-boot",status=~"5.."}[5m])) or vector(0)) / clamp_min(sum(rate(http_server_requests_seconds_count{job="spring-boot"}[5m])), 0.001)
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { params: [5], type: gt }
+                  operator: { type: and }
+                  reducer: { type: last }
+              refId: C
+        for: 2m
+        annotations:
+          summary: "Backend HTTP 5xx error rate exceeded 5%"
+        labels:
+          severity: critical
+GRAFANA_ALERTS
+
+cat > docker-compose.yml <<'COMPOSE'
+services:
+  grafana:
+    image: grafana/grafana-oss:12.1.0
+    container_name: grafana
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: $${GRAFANA_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: $${GRAFANA_ADMIN_PASSWORD}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ./dashboards:/var/lib/grafana/dashboards:ro
+
+volumes:
+  grafana_data:
+COMPOSE
+
+if docker compose version >/dev/null 2>&1; then
+  docker compose up -d
+else
+  docker run -d \
+    --name grafana \
+    --restart unless-stopped \
+    -p 3000:3000 \
+    -e "GF_SECURITY_ADMIN_USER=admin" \
+    -e "GF_SECURITY_ADMIN_PASSWORD=$${GRAFANA_PASSWORD}" \
+    -v grafana_data:/var/lib/grafana \
+    -v /opt/grafana/provisioning:/etc/grafana/provisioning:ro \
+    -v /opt/grafana/dashboards:/var/lib/grafana/dashboards:ro \
+    grafana/grafana-oss:12.1.0
+fi
+
+for attempt in $(seq 1 30); do
+  if curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
+    log "Grafana is READY on port 3000 (attempt $${attempt})"
+    exit 0
+  fi
+  sleep 3
+done
+
+log "ERROR: Grafana did not become ready in time."
+docker logs --tail 100 grafana || true
+exit 1
