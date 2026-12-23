@@ -108,7 +108,10 @@ resource "aws_iam_role_policy" "backend_otp_topic" {
           "sns:Unsubscribe"
         ]
 
-        Resource = "${var.otp_topic_arn}:*"
+        Resource = [
+          var.otp_topic_arn,
+          "${var.otp_topic_arn}:*"
+        ]
       }
     ]
   })
