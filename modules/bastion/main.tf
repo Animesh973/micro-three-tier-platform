@@ -38,7 +38,7 @@ resource "aws_instance" "bastion" {
     http_put_response_hop_limit = 2
   }
 
-  user_data = base64encode(templatefile(
+  user_data = templatefile(
     "${path.module}/user_data.sh.tftpl",
     {
       aws_region        = var.aws_region
@@ -50,7 +50,7 @@ resource "aws_instance" "bastion" {
       backend_asg_name  = var.backend_asg_name
       internal_alb_dns  = var.internal_alb_dns
     }
-  ))
+  )
 
   root_block_device {
     volume_size           = 8
