@@ -114,6 +114,7 @@ groups:
               metricEditorMode: 1
               region: default
               period: "300"
+              statistic: Maximum
               sqlExpression: 'SELECT MAX(StatusCheckFailed) FROM SCHEMA("AWS/EC2", InstanceId) GROUP BY InstanceId'
               refId: A
           - refId: C
@@ -146,6 +147,7 @@ groups:
               metricEditorMode: 1
               region: default
               period: "300"
+              statistic: Average
               sqlExpression: 'SELECT AVG(CPUUtilization) FROM SCHEMA("AWS/EC2", InstanceId) GROUP BY InstanceId'
               refId: A
           - refId: C
@@ -178,6 +180,7 @@ groups:
               metricEditorMode: 1
               region: default
               period: "300"
+              statistic: Maximum
               sqlExpression: 'SELECT MAX(mem_used_percent) FROM SCHEMA("Veridox/EC2", InstanceId) GROUP BY InstanceId'
               refId: A
           - refId: C
@@ -210,6 +213,7 @@ groups:
               metricEditorMode: 1
               region: default
               period: "300"
+              statistic: Maximum
               sqlExpression: 'SELECT MAX(disk_used_percent) FROM SCHEMA("Veridox/EC2", InstanceId) GROUP BY InstanceId'
               refId: A
           - refId: C
