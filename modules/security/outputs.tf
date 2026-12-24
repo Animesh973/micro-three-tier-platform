@@ -31,10 +31,11 @@ output "bastion_sg_id" {
   description = "Security group ID for Bastion EC2"
   value       = aws_security_group.bastion.id
 }
-output "monitoring_ec2_sg_id" {
-  description = "Security group ID for Prometheus EC2"
-  value       = aws_security_group.monitoring_ec2.id
-}
+# Commented out — Prometheus EC2 replaced by direct CloudWatch API datasource
+# output "monitoring_ec2_sg_id" {
+#   description = "Security group ID for Prometheus EC2"
+#   value       = aws_security_group.monitoring_ec2.id
+# }
 
 output "grafana_ec2_sg_id" {
   description = "Security group ID for Grafana EC2"

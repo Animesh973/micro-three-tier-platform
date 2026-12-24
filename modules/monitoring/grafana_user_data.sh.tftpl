@@ -10,11 +10,10 @@ log() {
 REGION="${aws_region}"
 ENVIRONMENT="${environment}"
 PROJECT="${project_name}"
-PROMETHEUS_URL="http://${prometheus_private_ip}:9090"
 
 export DEBIAN_FRONTEND=noninteractive
 
-log "Starting Grafana bootstrap (project=$${PROJECT}, env=$${ENVIRONMENT}, prometheus=$${PROMETHEUS_URL})"
+log "Starting Grafana bootstrap (project=$${PROJECT}, env=$${ENVIRONMENT}, datasource=CloudWatch, region=$${REGION})"
 
 for attempt in {1..5}; do
   if apt-get -o DPkg::Lock::Timeout=120 update && \
@@ -54,17 +53,19 @@ GRAFANA_ADMIN_PASSWORD=$${GRAFANA_PASSWORD}
 EOF
 chmod 600 .env
 
-# Provision Prometheus data source automatically
-cat > provisioning/datasources/prometheus.yml <<EOF
+# Provision built-in AWS CloudWatch data source (authenticated via EC2 IAM Role — no keys needed)
+cat > provisioning/datasources/cloudwatch.yml <<EOF
 apiVersion: 1
 datasources:
-  - name: Prometheus
-    uid: prometheus
-    type: prometheus
-    access: proxy
-    url: $${PROMETHEUS_URL}
+  - name: CloudWatch
+    uid: cloudwatch
+    type: cloudwatch
     isDefault: true
     editable: true
+    jsonData:
+      authType: default
+      defaultRegion: $${REGION}
+      customMetricsNamespaces: Veridox/EC2
 EOF
 
 # Provision dashboard provider pointing to /var/lib/grafana/dashboards
@@ -89,24 +90,30 @@ cat > dashboards/backend-application.json <<'APPDASH'
 ${backend_dashboard_json}
 APPDASH
 
-# Provision Grafana unified alerting rules (CPU, memory, disk, app down, HTTP 5xx)
+# Provision Grafana unified alerting rules querying AWS CloudWatch APIs directly
 cat > provisioning/alerting/alerts.yml <<'GRAFANA_ALERTS'
 apiVersion: 1
 groups:
   - orgId: 1
-    name: veridox-alerts
+    name: veridox-cloudwatch-alerts
     folder: Veridox
-    interval: 1m
+    interval: 5m
     rules:
-      - uid: veridox-instance-down
-        title: Instance Down
+      - uid: veridox-ec2-status-failed
+        title: EC2 Status Check Failed
         condition: C
         data:
           - refId: A
-            relativeTimeRange: { from: 300, to: 0 }
-            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: cloudwatch
             model:
-              expr: up == 0
+              datasource: { type: cloudwatch, uid: cloudwatch }
+              queryMode: Metrics
+              metricQueryType: 1
+              metricEditorMode: 1
+              region: default
+              period: "300"
+              sqlExpression: 'SELECT MAX(StatusCheckFailed) FROM SCHEMA("AWS/EC2", InstanceId) GROUP BY InstanceId'
               refId: A
           - refId: C
             datasourceUid: __expr__
@@ -118,9 +125,9 @@ groups:
                   operator: { type: and }
                   reducer: { type: last }
               refId: C
-        for: 2m
+        for: 5m
         annotations:
-          summary: "Monitoring target is down"
+          summary: "One or more EC2 instances failed AWS status checks"
         labels:
           severity: critical
 
@@ -129,10 +136,16 @@ groups:
         condition: C
         data:
           - refId: A
-            relativeTimeRange: { from: 300, to: 0 }
-            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: cloudwatch
             model:
-              expr: 100 - (avg by (instance, role) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)
+              datasource: { type: cloudwatch, uid: cloudwatch }
+              queryMode: Metrics
+              metricQueryType: 1
+              metricEditorMode: 1
+              region: default
+              period: "300"
+              sqlExpression: 'SELECT AVG(CPUUtilization) FROM SCHEMA("AWS/EC2", InstanceId) GROUP BY InstanceId'
               refId: A
           - refId: C
             datasourceUid: __expr__
@@ -155,10 +168,16 @@ groups:
         condition: C
         data:
           - refId: A
-            relativeTimeRange: { from: 300, to: 0 }
-            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: cloudwatch
             model:
-              expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100
+              datasource: { type: cloudwatch, uid: cloudwatch }
+              queryMode: Metrics
+              metricQueryType: 1
+              metricEditorMode: 1
+              region: default
+              period: "300"
+              sqlExpression: 'SELECT MAX(mem_used_percent) FROM SCHEMA("Veridox/EC2", InstanceId) GROUP BY InstanceId'
               refId: A
           - refId: C
             datasourceUid: __expr__
@@ -181,10 +200,16 @@ groups:
         condition: C
         data:
           - refId: A
-            relativeTimeRange: { from: 300, to: 0 }
-            datasourceUid: prometheus
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: cloudwatch
             model:
-              expr: (1 - (node_filesystem_avail_bytes{mountpoint="/",fstype!="tmpfs"} / node_filesystem_size_bytes{mountpoint="/",fstype!="tmpfs"})) * 100
+              datasource: { type: cloudwatch, uid: cloudwatch }
+              queryMode: Metrics
+              metricQueryType: 1
+              metricEditorMode: 1
+              region: default
+              period: "300"
+              sqlExpression: 'SELECT MAX(disk_used_percent) FROM SCHEMA("Veridox/EC2", InstanceId) GROUP BY InstanceId'
               refId: A
           - refId: C
             datasourceUid: __expr__
@@ -201,32 +226,6 @@ groups:
           summary: "EC2 root disk usage exceeded 85%"
         labels:
           severity: warning
-
-      - uid: veridox-backend-5xx
-        title: Backend High HTTP 5xx Rate (> 5%)
-        condition: C
-        data:
-          - refId: A
-            relativeTimeRange: { from: 300, to: 0 }
-            datasourceUid: prometheus
-            model:
-              expr: 100 * (sum(rate(http_server_requests_seconds_count{job="spring-boot",status=~"5.."}[5m])) or vector(0)) / clamp_min(sum(rate(http_server_requests_seconds_count{job="spring-boot"}[5m])), 0.001)
-              refId: A
-          - refId: C
-            datasourceUid: __expr__
-            model:
-              type: threshold
-              expression: A
-              conditions:
-                - evaluator: { params: [5], type: gt }
-                  operator: { type: and }
-                  reducer: { type: last }
-              refId: C
-        for: 2m
-        annotations:
-          summary: "Backend HTTP 5xx error rate exceeded 5%"
-        labels:
-          severity: critical
 GRAFANA_ALERTS
 
 cat > docker-compose.yml <<'COMPOSE'
@@ -240,6 +239,8 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: $${GRAFANA_ADMIN_USER}
       GF_SECURITY_ADMIN_PASSWORD: $${GRAFANA_ADMIN_PASSWORD}
+      AWS_DEFAULT_REGION: ${aws_region}
+      AWS_REGION: ${aws_region}
     volumes:
       - grafana_data:/var/lib/grafana
       - ./provisioning:/etc/grafana/provisioning:ro
@@ -258,6 +259,8 @@ else
     -p 3000:3000 \
     -e "GF_SECURITY_ADMIN_USER=admin" \
     -e "GF_SECURITY_ADMIN_PASSWORD=$${GRAFANA_PASSWORD}" \
+    -e "AWS_DEFAULT_REGION=${aws_region}" \
+    -e "AWS_REGION=${aws_region}" \
     -v grafana_data:/var/lib/grafana \
     -v /opt/grafana/provisioning:/etc/grafana/provisioning:ro \
     -v /opt/grafana/dashboards:/var/lib/grafana/dashboards:ro \
@@ -266,7 +269,7 @@ fi
 
 for attempt in $(seq 1 30); do
   if curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
-    log "Grafana is READY on port 3000 (attempt $${attempt})"
+    log "Grafana is READY on port 3000 with CloudWatch datasource (attempt $${attempt})"
     exit 0
   fi
   sleep 3

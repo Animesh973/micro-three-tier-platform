@@ -111,3 +111,9 @@ variable "key_pair_name" {
   description = "EC2 key pair used for SSH access through Bastion"
   type        = string
 }
+
+variable "cloudwatch_log_group" {
+  description = "CloudWatch Log Group name for container, bootstrap, and app logs"
+  type        = string
+  default     = ""
+}

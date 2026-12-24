@@ -1,161 +1,115 @@
 {
   "uid": "veridox-backend-app",
-  "title": "Veridox - Backend Application Health & HTTP Metrics",
-  "tags": ["veridox", "spring-boot", "actuator", "micrometer"],
+  "title": "Veridox - Nginx Traffic & Application Logs (CloudWatch Logs)",
+  "tags": ["veridox", "cloudwatch", "logs", "nginx"],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
-  "refresh": "15s",
-  "time": { "from": "now-1h", "to": "now" },
+  "version": 2,
+  "refresh": "1m",
+  "time": { "from": "now-3h", "to": "now" },
   "panels": [
     {
       "id": 1,
-      "title": "Backend Health (Spring Boot)",
-      "type": "stat",
-      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "title": "Nginx LB Requests by HTTP Status",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
       "targets": [
         {
-          "expr": "up{job=\"spring-boot\"}",
-          "legendFormat": "{{instance}}",
-          "refId": "A"
+          "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+          "refId": "A",
+          "queryMode": "Logs",
+          "region": "${aws_region}",
+          "logGroups": [
+            { "arn": "${nginx_log_group_arn}", "name": "${nginx_log_group}" }
+          ],
+          "logGroupNames": ["${nginx_log_group}"],
+          "expression": "filter @logStream like /-access$/ | stats count() as requests by bin(1m) as t, status"
         }
       ],
-      "fieldConfig": {
-        "defaults": {
-          "mappings": [
-            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
-          ],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              { "color": "red", "value": null },
-              { "color": "green", "value": 1 }
-            ]
-          }
-        }
-      }
+      "fieldConfig": { "defaults": { "unit": "short" } }
     },
     {
       "id": 2,
-      "title": "Application Uptime",
-      "type": "stat",
-      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "title": "Nginx LB Avg Request Latency (s)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
       "targets": [
         {
-          "expr": "process_uptime_seconds{job=\"spring-boot\"}",
-          "legendFormat": "{{instance}}",
-          "refId": "A"
+          "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+          "refId": "A",
+          "queryMode": "Logs",
+          "region": "${aws_region}",
+          "logGroups": [
+            { "arn": "${nginx_log_group_arn}", "name": "${nginx_log_group}" }
+          ],
+          "logGroupNames": ["${nginx_log_group}"],
+          "expression": "filter @logStream like /-access$/ | stats avg(request_time) as avg_latency_s by bin(1m) as t"
         }
       ],
       "fieldConfig": { "defaults": { "unit": "s" } }
     },
     {
       "id": 3,
-      "title": "HTTP 5xx Error Rate (%)",
-      "type": "stat",
-      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "title": "HTTP 5xx Errors (Nginx LB)",
+      "type": "table",
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 8 },
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
       "targets": [
         {
-          "expr": "100 * (sum(rate(http_server_requests_seconds_count{job=\"spring-boot\",status=~\"5..\"}[5m])) or vector(0)) / clamp_min(sum(rate(http_server_requests_seconds_count{job=\"spring-boot\"}[5m])), 0.001)",
-          "legendFormat": "5xx %",
-          "refId": "A"
+          "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+          "refId": "A",
+          "queryMode": "Logs",
+          "region": "${aws_region}",
+          "logGroups": [
+            { "arn": "${nginx_log_group_arn}", "name": "${nginx_log_group}" }
+          ],
+          "logGroupNames": ["${nginx_log_group}"],
+          "expression": "filter @logStream like /-access$/ and status >= 500 | fields @timestamp, method, uri, status, upstream_addr, request_time | sort @timestamp desc | limit 50"
         }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              { "color": "green", "value": null },
-              { "color": "orange", "value": 1 },
-              { "color": "red", "value": 5 }
-            ]
-          }
-        }
-      }
+      ]
     },
     {
       "id": 4,
-      "title": "JVM Live Threads",
-      "type": "stat",
-      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "title": "Backend Application Logs (${backend_log_group})",
+      "type": "logs",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 15 },
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
       "targets": [
         {
-          "expr": "jvm_threads_live_threads{job=\"spring-boot\"}",
-          "legendFormat": "{{instance}}",
-          "refId": "A"
+          "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+          "refId": "A",
+          "queryMode": "Logs",
+          "region": "${aws_region}",
+          "logGroups": [
+            { "arn": "${backend_log_group_arn}", "name": "${backend_log_group}" }
+          ],
+          "logGroupNames": ["${backend_log_group}"],
+          "expression": "fields @timestamp, @logStream, @message | sort @timestamp desc | limit 100"
         }
       ]
     },
     {
       "id": 5,
-      "title": "HTTP Request Rate by Status (req/s)",
-      "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "title": "Frontend & Nginx LB Error Logs",
+      "type": "logs",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 15 },
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
       "targets": [
         {
-          "expr": "sum by (status) (rate(http_server_requests_seconds_count{job=\"spring-boot\"}[5m]))",
-          "legendFormat": "HTTP {{status}}",
-          "refId": "A"
+          "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+          "refId": "A",
+          "queryMode": "Logs",
+          "region": "${aws_region}",
+          "logGroups": [
+            { "arn": "${frontend_log_group_arn}", "name": "${frontend_log_group}" },
+            { "arn": "${nginx_log_group_arn}", "name": "${nginx_log_group}" }
+          ],
+          "logGroupNames": ["${frontend_log_group}", "${nginx_log_group}"],
+          "expression": "fields @timestamp, @logStream, @message | sort @timestamp desc | limit 100"
         }
-      ],
-      "fieldConfig": { "defaults": { "unit": "reqps" } }
-    },
-    {
-      "id": 6,
-      "title": "Average HTTP Request Latency by URI",
-      "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [
-        {
-          "expr": "sum by (uri) (rate(http_server_requests_seconds_sum{job=\"spring-boot\"}[5m])) / clamp_min(sum by (uri) (rate(http_server_requests_seconds_count{job=\"spring-boot\"}[5m])), 0.001)",
-          "legendFormat": "{{uri}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": { "defaults": { "unit": "s" } }
-    },
-    {
-      "id": 7,
-      "title": "JVM Heap Memory Used vs Max",
-      "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [
-        {
-          "expr": "sum by (instance) (jvm_memory_used_bytes{job=\"spring-boot\",area=\"heap\"})",
-          "legendFormat": "Used - {{instance}}",
-          "refId": "A"
-        },
-        {
-          "expr": "sum by (instance) (jvm_memory_max_bytes{job=\"spring-boot\",area=\"heap\"})",
-          "legendFormat": "Max - {{instance}}",
-          "refId": "B"
-        }
-      ],
-      "fieldConfig": { "defaults": { "unit": "bytes" } }
-    },
-    {
-      "id": 8,
-      "title": "Total HTTP Requests by Instance (req/s)",
-      "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [
-        {
-          "expr": "sum by (instance) (rate(http_server_requests_seconds_count{job=\"spring-boot\"}[5m]))",
-          "legendFormat": "{{instance}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": { "defaults": { "unit": "reqps" } }
+      ]
     }
   ]
 }

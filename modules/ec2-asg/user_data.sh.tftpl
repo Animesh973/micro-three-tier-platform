@@ -42,6 +42,7 @@ USERS_TABLE="${users_table_name}"
 CONTRACTS_TABLE="${contracts_table_name}"
 RATE_LIMITS_TABLE="${rate_limits_table_name}"
 PDF_S3_BUCKET="${pdf_bucket_name}"
+CLOUDWATCH_LOG_GROUP="${cloudwatch_log_group}"
 
 export DEBIAN_FRONTEND=noninteractive
 
@@ -271,7 +272,7 @@ if [ "$${SERVICE}" = "backend" ]; then
   add_optional_env "EMAIL_SENDER" "email_sender"
   add_optional_env "EMAIL_SENDER_NAME" "email_sender_name"
 
-  # Retrieve EC2 instance ID using IMDSv2
+  # Retrieve EC2 instance ID using IMDSv2 (used for CloudWatch log streams and backend metadata)
   log "Step 7/9: Retrieving EC2 instance ID from IMDSv2"
   TOKEN="$(curl -fsS -X PUT \
     -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600' \
@@ -281,6 +282,17 @@ if [ "$${SERVICE}" = "backend" ]; then
     -H "X-aws-ec2-metadata-token: $${TOKEN}" \
     http://169.254.169.254/latest/meta-data/instance-id)"
   DOCKER_ENV_ARGS+=(--env "EC2_INSTANCE_ID=$${INSTANCE_ID}")
+
+  LOG_ARGS=()
+  if [ -n "$${CLOUDWATCH_LOG_GROUP}" ]; then
+    LOG_ARGS=(
+      --log-driver=awslogs
+      --log-opt "awslogs-region=$${REGION}"
+      --log-opt "awslogs-group=$${CLOUDWATCH_LOG_GROUP}"
+      --log-opt "awslogs-stream=$${INSTANCE_ID}-container"
+      --log-opt "awslogs-create-group=true"
+    )
+  fi
 
   log "Step 7/9: Starting backend container veridox-backend (instance=$${INSTANCE_ID})"
   docker rm -f veridox-backend >/dev/null 2>&1 || true
@@ -294,6 +306,7 @@ if [ "$${SERVICE}" = "backend" ]; then
     --name veridox-backend \
     --restart unless-stopped \
     --publish 8081:8081 \
+    "$${LOG_ARGS[@]}" \
     "$${DOCKER_ENV_ARGS[@]}" \
     "$${VOLUME_ARGS[@]}" \
     "$${IMAGE}"
@@ -317,7 +330,25 @@ else
     docker network create veridox-frontend
   fi
 
-  log "Step 8/9: Starting frontend container veridox-frontend (BACKEND_UPSTREAM=$${BACKEND_UPSTREAM})"
+  TOKEN="$(curl -fsS -X PUT \
+    -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600' \
+    http://169.254.169.254/latest/api/token)"
+  INSTANCE_ID="$(curl -fsS \
+    -H "X-aws-ec2-metadata-token: $${TOKEN}" \
+    http://169.254.169.254/latest/meta-data/instance-id)"
+
+  LOG_ARGS=()
+  if [ -n "$${CLOUDWATCH_LOG_GROUP}" ]; then
+    LOG_ARGS=(
+      --log-driver=awslogs
+      --log-opt "awslogs-region=$${REGION}"
+      --log-opt "awslogs-group=$${CLOUDWATCH_LOG_GROUP}"
+      --log-opt "awslogs-stream=$${INSTANCE_ID}-container"
+      --log-opt "awslogs-create-group=true"
+    )
+  fi
+
+  log "Step 8/9: Starting frontend container veridox-frontend (BACKEND_UPSTREAM=$${BACKEND_UPSTREAM}, instance=$${INSTANCE_ID})"
   docker rm -f veridox-frontend >/dev/null 2>&1 || true
 
   docker run -d \
@@ -325,6 +356,7 @@ else
     --restart unless-stopped \
     --network veridox-frontend \
     --publish 80:80 \
+    "$${LOG_ARGS[@]}" \
     --env "BACKEND_UPSTREAM=$${BACKEND_UPSTREAM}" \
     "$${IMAGE}"
 
@@ -369,7 +401,83 @@ fi
 
 log "Veridox $${SERVICE} bootstrap completed successfully"
 
-# Install monitoring agents only when enabled.
+# Install Amazon CloudWatch Agent (metrics -> Veridox/EC2, bootstrap logs -> CloudWatch Logs)
+if [ -n "$${CLOUDWATCH_LOG_GROUP}" ]; then
+  log "Installing Amazon CloudWatch Agent for $${SERVICE} metrics and logs"
+  CW_DEB="$${bootstrap_tmp_dir}/amazon-cloudwatch-agent.deb"
+  if curl -fsSL --retry 3 --retry-delay 5 \
+       "https://amazoncloudwatch-agent.s3.amazonaws.com/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb" \
+       -o "$${CW_DEB}" && \
+     dpkg -i -E "$${CW_DEB}"; then
+
+    cat >/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<CWCFG
+{
+  "agent": {
+    "metrics_collection_interval": 60,
+    "run_as_user": "root"
+  },
+  "metrics": {
+    "namespace": "Veridox/EC2",
+    "append_dimensions": {
+      "InstanceId": "\$${aws:InstanceId}",
+      "Role": "$${SERVICE}"
+    },
+    "aggregation_dimensions": [
+      ["InstanceId"],
+      ["Role"]
+    ],
+    "metrics_collected": {
+      "mem": {
+        "measurement": [
+          "mem_used_percent"
+        ]
+      },
+      "disk": {
+        "measurement": [
+          "disk_used_percent"
+        ],
+        "resources": [
+          "/"
+        ],
+        "ignore_file_system_types": [
+          "sysfs",
+          "devtmpfs",
+          "tmpfs",
+          "squashfs",
+          "overlay"
+        ]
+      }
+    }
+  },
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "/var/log/veridox-$${SERVICE}-bootstrap.log",
+            "log_group_name": "$${CLOUDWATCH_LOG_GROUP}",
+            "log_stream_name": "{instance_id}-bootstrap",
+            "retention_in_days": 14
+          }
+        ]
+      }
+    }
+  }
+}
+CWCFG
+
+    /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
+      -a fetch-config \
+      -m ec2 \
+      -s \
+      -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
+    log "Amazon CloudWatch Agent started (namespace=Veridox/EC2, log_group=$${CLOUDWATCH_LOG_GROUP})"
+  else
+    log "WARN: Failed to install Amazon CloudWatch Agent"
+  fi
+fi
+
+# Legacy node-exporter (disabled — replaced by CloudWatch Agent)
 if [ "${install_node_exporter}" = "true" ]; then
   docker rm -f node-exporter >/dev/null 2>&1 || true
 

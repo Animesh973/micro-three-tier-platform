@@ -310,6 +310,54 @@ resource "aws_iam_role_policy_attachment" "monitoring_ssm" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
 }
 
+# Read-only CloudWatch Metrics, Logs Insights, and EC2 tag discovery for Grafana
+resource "aws_iam_role_policy" "grafana_cloudwatch_read" {
+  name = "${var.project_name}-grafana-cloudwatch-read"
+  role = aws_iam_role.monitoring.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+
+    Statement = [
+      {
+        Sid    = "AllowGrafanaCloudWatchMetricsRead"
+        Effect = "Allow"
+        Action = [
+          "cloudwatch:DescribeAlarmsForMetric",
+          "cloudwatch:DescribeAlarmHistory",
+          "cloudwatch:DescribeAlarms",
+          "cloudwatch:ListMetrics",
+          "cloudwatch:GetMetricData",
+          "cloudwatch:GetInsightRuleReport"
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "AllowGrafanaCloudWatchLogsRead"
+        Effect = "Allow"
+        Action = [
+          "logs:DescribeLogGroups",
+          "logs:GetLogGroupFields",
+          "logs:StartQuery",
+          "logs:StopQuery",
+          "logs:GetQueryResults",
+          "logs:GetLogEvents"
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "AllowGrafanaTagAndResourceDiscovery"
+        Effect = "Allow"
+        Action = [
+          "ec2:DescribeTags",
+          "tag:GetResources"
+        ]
+        Resource = "*"
+      }
+    ]
+  })
+}
+
 # --------------------------------------------------
 # NGINX LOAD BALANCER IAM ROLE (DYNAMIC ASG DISCOVERY)
 # --------------------------------------------------
@@ -345,6 +393,12 @@ resource "aws_iam_role_policy" "nginx_lb_discovery" {
 resource "aws_iam_role_policy_attachment" "nginx_lb_ssm" {
   role       = aws_iam_role.nginx_lb.name
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+# Allow Nginx LB EC2 to push custom metrics (Veridox/EC2) and Nginx logs to CloudWatch
+resource "aws_iam_role_policy_attachment" "nginx_lb_cloudwatch" {
+  role       = aws_iam_role.nginx_lb.name
+  policy_arn = "arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"
 }
 
 resource "aws_iam_instance_profile" "nginx_lb" {
