@@ -41,9 +41,10 @@ resource "aws_instance" "nginx_lb" {
   }
 
   user_data = templatefile("${path.module}/user_data.sh.tftpl", {
-    aws_region   = var.aws_region
-    project_name = var.project_name
-    environment  = var.environment
+    aws_region           = var.aws_region
+    project_name         = var.project_name
+    environment          = var.environment
+    cloudwatch_log_group = var.cloudwatch_log_group
   })
 
   user_data_replace_on_change = true

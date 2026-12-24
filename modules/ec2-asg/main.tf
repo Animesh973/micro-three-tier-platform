@@ -53,7 +53,8 @@ resource "aws_launch_template" "app" {
       contracts_table_name   = var.contracts_table_name
       rate_limits_table_name = var.rate_limits_table_name
       pdf_bucket_name        = var.pdf_bucket_name
-      install_node_exporter  = "true"
+      cloudwatch_log_group   = var.cloudwatch_log_group
+      install_node_exporter  = "false"
     }
   ))
 

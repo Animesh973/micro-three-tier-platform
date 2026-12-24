@@ -319,47 +319,50 @@ resource "aws_vpc_security_group_egress_rule" "bastion_outbound" {
   ip_protocol = "-1"
 }
 
-resource "aws_security_group" "monitoring_ec2" {
-  name        = "${var.project_name}-monitoring-ec2-sg"
-  description = "Prometheus and Grafana monitoring instance"
-  vpc_id      = var.vpc_id
-
-  tags = {
-    Name = "${var.project_name}-monitoring-ec2-sg"
-  }
-}
-
-resource "aws_vpc_security_group_ingress_rule" "frontend_node_exporter" {
-  security_group_id            = aws_security_group.frontend_ec2.id
-  referenced_security_group_id = aws_security_group.monitoring_ec2.id
-  from_port                    = 9100
-  to_port                      = 9100
-  ip_protocol                  = "tcp"
-}
-
-# Node Exporter metrics from backend instances
-resource "aws_vpc_security_group_ingress_rule" "backend_node_exporter" {
-  security_group_id            = aws_security_group.backend_ec2.id
-  referenced_security_group_id = aws_security_group.monitoring_ec2.id
-  from_port                    = 9100
-  to_port                      = 9100
-  ip_protocol                  = "tcp"
-}
-
-# Spring Boot Actuator Prometheus metrics
-resource "aws_vpc_security_group_ingress_rule" "backend_prometheus_metrics" {
-  security_group_id            = aws_security_group.backend_ec2.id
-  referenced_security_group_id = aws_security_group.monitoring_ec2.id
-  from_port                    = 8081
-  to_port                      = 8081
-  ip_protocol                  = "tcp"
-}
-resource "aws_vpc_security_group_egress_rule" "monitoring_outbound" {
-  security_group_id = aws_security_group.monitoring_ec2.id
-  description       = "Allow Prometheus outbound traffic to VPC targets and AWS APIs"
-  cidr_ipv4         = "0.0.0.0/0"
-  ip_protocol       = "-1"
-}
+# --------------------------------------------------
+# PROMETHEUS SG & SCRAPE RULES (COMMENTED OUT — REPLACED BY CLOUDWATCH)
+# --------------------------------------------------
+# resource "aws_security_group" "monitoring_ec2" {
+#   name        = "${var.project_name}-monitoring-ec2-sg"
+#   description = "Prometheus and Grafana monitoring instance"
+#   vpc_id      = var.vpc_id
+#
+#   tags = {
+#     Name = "${var.project_name}-monitoring-ec2-sg"
+#   }
+# }
+#
+# resource "aws_vpc_security_group_ingress_rule" "frontend_node_exporter" {
+#   security_group_id            = aws_security_group.frontend_ec2.id
+#   referenced_security_group_id = aws_security_group.monitoring_ec2.id
+#   from_port                    = 9100
+#   to_port                      = 9100
+#   ip_protocol                  = "tcp"
+# }
+#
+# # Node Exporter metrics from backend instances
+# resource "aws_vpc_security_group_ingress_rule" "backend_node_exporter" {
+#   security_group_id            = aws_security_group.backend_ec2.id
+#   referenced_security_group_id = aws_security_group.monitoring_ec2.id
+#   from_port                    = 9100
+#   to_port                      = 9100
+#   ip_protocol                  = "tcp"
+# }
+#
+# # Spring Boot Actuator Prometheus metrics
+# resource "aws_vpc_security_group_ingress_rule" "backend_prometheus_metrics" {
+#   security_group_id            = aws_security_group.backend_ec2.id
+#   referenced_security_group_id = aws_security_group.monitoring_ec2.id
+#   from_port                    = 8081
+#   to_port                      = 8081
+#   ip_protocol                  = "tcp"
+# }
+# resource "aws_vpc_security_group_egress_rule" "monitoring_outbound" {
+#   security_group_id = aws_security_group.monitoring_ec2.id
+#   description       = "Allow Prometheus outbound traffic to VPC targets and AWS APIs"
+#   cidr_ipv4         = "0.0.0.0/0"
+#   ip_protocol       = "-1"
+# }
 
 # --------------------------------------------------
 # GRAFANA SECURITY GROUP
@@ -375,23 +378,23 @@ resource "aws_security_group" "grafana_ec2" {
   }
 }
 
-resource "aws_vpc_security_group_ingress_rule" "prometheus_from_grafana" {
-  security_group_id            = aws_security_group.monitoring_ec2.id
-  referenced_security_group_id = aws_security_group.grafana_ec2.id
-  description                  = "Allow Grafana instance to query Prometheus"
-  from_port                    = 9090
-  to_port                      = 9090
-  ip_protocol                  = "tcp"
-}
-
-resource "aws_vpc_security_group_ingress_rule" "prometheus_from_bastion" {
-  security_group_id            = aws_security_group.monitoring_ec2.id
-  referenced_security_group_id = aws_security_group.bastion.id
-  description                  = "Allow Bastion diagnostics against Prometheus"
-  from_port                    = 9090
-  to_port                      = 9090
-  ip_protocol                  = "tcp"
-}
+# resource "aws_vpc_security_group_ingress_rule" "prometheus_from_grafana" {
+#   security_group_id            = aws_security_group.monitoring_ec2.id
+#   referenced_security_group_id = aws_security_group.grafana_ec2.id
+#   description                  = "Allow Grafana instance to query Prometheus"
+#   from_port                    = 9090
+#   to_port                      = 9090
+#   ip_protocol                  = "tcp"
+# }
+#
+# resource "aws_vpc_security_group_ingress_rule" "prometheus_from_bastion" {
+#   security_group_id            = aws_security_group.monitoring_ec2.id
+#   referenced_security_group_id = aws_security_group.bastion.id
+#   description                  = "Allow Bastion diagnostics against Prometheus"
+#   from_port                    = 9090
+#   to_port                      = 9090
+#   ip_protocol                  = "tcp"
+# }
 
 resource "aws_vpc_security_group_ingress_rule" "grafana_from_bastion" {
   security_group_id            = aws_security_group.grafana_ec2.id
@@ -409,14 +412,14 @@ resource "aws_vpc_security_group_egress_rule" "grafana_outbound" {
   ip_protocol       = "-1"
 }
 
-resource "aws_vpc_security_group_ingress_rule" "ssm_from_monitoring" {
-  security_group_id            = aws_security_group.ssm_endpoint.id
-  referenced_security_group_id = aws_security_group.monitoring_ec2.id
-  description                  = "Allow Prometheus EC2 to reach SSM VPC endpoints"
-  from_port                    = 443
-  to_port                      = 443
-  ip_protocol                  = "tcp"
-}
+# resource "aws_vpc_security_group_ingress_rule" "ssm_from_monitoring" {
+#   security_group_id            = aws_security_group.ssm_endpoint.id
+#   referenced_security_group_id = aws_security_group.monitoring_ec2.id
+#   description                  = "Allow Prometheus EC2 to reach SSM VPC endpoints"
+#   from_port                    = 443
+#   to_port                      = 443
+#   ip_protocol                  = "tcp"
+# }
 
 resource "aws_vpc_security_group_ingress_rule" "ssm_from_grafana" {
   security_group_id            = aws_security_group.ssm_endpoint.id

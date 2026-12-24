@@ -197,17 +197,31 @@ output "bastion_switch_service_hint" {
 }
 
 # --------------------------------------------------
-# MONITORING OUTPUTS (PROMETHEUS + SEPARATE GRAFANA)
+# MONITORING OUTPUTS (CLOUDWATCH + GRAFANA — PROMETHEUS COMMENTED OUT)
 # --------------------------------------------------
 
-output "prometheus_instance_id" {
-  description = "Prometheus EC2 instance ID"
-  value       = module.monitoring.prometheus_instance_id
+# output "prometheus_instance_id" {
+#   description = "Prometheus EC2 instance ID"
+#   value       = module.monitoring.prometheus_instance_id
+# }
+#
+# output "prometheus_private_ip" {
+#   description = "Prometheus EC2 private IP address"
+#   value       = module.monitoring.prometheus_private_ip
+# }
+
+output "cloudwatch_metric_namespace" {
+  description = "Custom CloudWatch namespace for EC2 memory and disk metrics"
+  value       = "Veridox/EC2"
 }
 
-output "prometheus_private_ip" {
-  description = "Prometheus EC2 private IP address"
-  value       = module.monitoring.prometheus_private_ip
+output "cloudwatch_log_groups" {
+  description = "CloudWatch Log Groups feeding Grafana Logs Insights dashboards"
+  value = {
+    frontend = aws_cloudwatch_log_group.frontend.name
+    backend  = aws_cloudwatch_log_group.backend.name
+    nginx_lb = aws_cloudwatch_log_group.nginx_lb.name
+  }
 }
 
 output "grafana_instance_id" {

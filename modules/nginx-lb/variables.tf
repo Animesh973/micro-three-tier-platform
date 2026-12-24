@@ -35,3 +35,9 @@ variable "instance_type" {
   type        = string
   default     = "t3.small"
 }
+
+variable "cloudwatch_log_group" {
+  description = "CloudWatch Log Group name for Nginx LB access, error, and bootstrap logs"
+  type        = string
+  default     = ""
+}

@@ -89,6 +89,45 @@ module "iam" {
 # }
 
 # --------------------------------------------------
+# CLOUDWATCH LOG GROUPS (GRAFANA DIRECT API — NO PROMETHEUS)
+# --------------------------------------------------
+resource "aws_cloudwatch_log_group" "frontend" {
+  name              = "/veridox/${var.environment}/frontend"
+  retention_in_days = 14
+
+  tags = {
+    Name        = "${local.deployment_name}-frontend-logs"
+    Project     = local.deployment_name
+    Environment = var.environment
+    ManagedBy   = "Terraform"
+  }
+}
+
+resource "aws_cloudwatch_log_group" "backend" {
+  name              = "/veridox/${var.environment}/backend"
+  retention_in_days = 14
+
+  tags = {
+    Name        = "${local.deployment_name}-backend-logs"
+    Project     = local.deployment_name
+    Environment = var.environment
+    ManagedBy   = "Terraform"
+  }
+}
+
+resource "aws_cloudwatch_log_group" "nginx_lb" {
+  name              = "/veridox/${var.environment}/nginx-lb"
+  retention_in_days = 14
+
+  tags = {
+    Name        = "${local.deployment_name}-nginx-lb-logs"
+    Project     = local.deployment_name
+    Environment = var.environment
+    ManagedBy   = "Terraform"
+  }
+}
+
+# --------------------------------------------------
 # NGINX LOAD BALANCER (REPLACES PUBLIC & INTERNAL ALB)
 # --------------------------------------------------
 module "nginx_lb" {
@@ -102,6 +141,7 @@ module "nginx_lb" {
   instance_profile_name = module.iam.nginx_lb_instance_profile_name
   key_pair_name         = var.key_pair_name
   instance_type         = "t3.small"
+  cloudwatch_log_group  = aws_cloudwatch_log_group.nginx_lb.name
 }
 module "patch_management" {
   source       = "./modules/patch-management"
@@ -131,10 +171,11 @@ module "frontend_asg" {
   repository_url      = module.ecr.repository_url
   image_tag           = var.image_tag
 
-  instance_type    = var.instance_type
-  desired_capacity = var.desired_capacity
-  min_size         = var.min_size
-  max_size         = var.max_size
+  instance_type        = var.instance_type
+  desired_capacity     = var.desired_capacity
+  min_size             = var.min_size
+  max_size             = var.max_size
+  cloudwatch_log_group = aws_cloudwatch_log_group.frontend.name
 }
 
 module "backend_asg" {
@@ -164,6 +205,7 @@ module "backend_asg" {
   desired_capacity       = var.desired_capacity
   min_size               = var.min_size
   max_size               = var.max_size
+  cloudwatch_log_group   = aws_cloudwatch_log_group.backend.name
 }
 
 module "notifications" {
@@ -297,10 +339,17 @@ module "monitoring" {
   environment           = var.environment
   aws_region            = var.aws_region
   private_subnet_ids    = module.vpc.private_subnet_ids
-  monitoring_sg_id      = module.security.monitoring_ec2_sg_id
   grafana_sg_id         = module.security.grafana_ec2_sg_id
   instance_profile_name = module.iam.monitoring_instance_profile_name
 
+  frontend_log_group     = aws_cloudwatch_log_group.frontend.name
+  backend_log_group      = aws_cloudwatch_log_group.backend.name
+  nginx_log_group        = aws_cloudwatch_log_group.nginx_lb.name
+  frontend_log_group_arn = aws_cloudwatch_log_group.frontend.arn
+  backend_log_group_arn  = aws_cloudwatch_log_group.backend.arn
+  nginx_log_group_arn    = aws_cloudwatch_log_group.nginx_lb.arn
+
+  # monitoring_sg_id      = module.security.monitoring_ec2_sg_id
   instance_type         = "t3.small"
   grafana_instance_type = "t3.micro"
 }

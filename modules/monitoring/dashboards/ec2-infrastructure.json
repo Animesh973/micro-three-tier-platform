@@ -1,36 +1,39 @@
 {
   "uid": "veridox-ec2-infra",
-  "title": "Veridox - Frontend & Backend EC2 Infrastructure",
-  "tags": ["veridox", "ec2", "infrastructure", "node-exporter"],
+  "title": "Veridox - EC2 Infrastructure (CloudWatch)",
+  "tags": ["veridox", "ec2", "cloudwatch", "infrastructure"],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
-  "refresh": "15s",
-  "time": { "from": "now-1h", "to": "now" },
+  "version": 2,
+  "refresh": "1m",
+  "time": { "from": "now-3h", "to": "now" },
   "panels": [
     {
       "id": 1,
-      "title": "Instance Status (node-exporter)",
+      "title": "EC2 Status Check Failed (0 = Healthy)",
       "type": "stat",
-      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 8, "x": 0, "y": 0 },
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
       "targets": [
         {
-          "expr": "up{job=\"node-exporter\"}",
-          "legendFormat": "{{role}} - {{instance}}",
-          "refId": "A"
+          "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+          "refId": "A",
+          "queryMode": "Metrics",
+          "metricQueryType": 1,
+          "metricEditorMode": 1,
+          "region": "${aws_region}",
+          "period": "300",
+          "sqlExpression": "SELECT MAX(StatusCheckFailed) FROM SCHEMA(\"AWS/EC2\", InstanceId) GROUP BY InstanceId",
+          "label": "$${PROP('Dim.InstanceId')}"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "mappings": [
-            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" }, "1": { "text": "UP", "color": "green" } } }
-          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "color": "red", "value": null },
-              { "color": "green", "value": 1 }
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
             ]
           }
         }
@@ -38,15 +41,75 @@
     },
     {
       "id": 2,
-      "title": "CPU Utilization (%)",
-      "type": "timeseries",
-      "gridPos": { "h": 8, "w": 18, "x": 6, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "title": "Auto Scaling Group In-Service Instances",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 8, "x": 8, "y": 0 },
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
       "targets": [
         {
-          "expr": "100 - (avg by (instance, role) (rate(node_cpu_seconds_total{mode=\"idle\"}[5m])) * 100)",
-          "legendFormat": "{{role}} - {{instance}}",
-          "refId": "A"
+          "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+          "refId": "A",
+          "queryMode": "Metrics",
+          "metricQueryType": 1,
+          "metricEditorMode": 1,
+          "region": "${aws_region}",
+          "period": "60",
+          "sqlExpression": "SELECT AVG(GroupInServiceInstances) FROM SCHEMA(\"AWS/AutoScaling\", AutoScalingGroupName) GROUP BY AutoScalingGroupName",
+          "label": "$${PROP('Dim.AutoScalingGroupName')}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+    {
+      "id": 3,
+      "title": "Max Memory Utilization (%)",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 8, "x": 16, "y": 0 },
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+      "targets": [
+        {
+          "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+          "refId": "A",
+          "queryMode": "Metrics",
+          "metricQueryType": 1,
+          "metricEditorMode": 1,
+          "region": "${aws_region}",
+          "period": "60",
+          "sqlExpression": "SELECT MAX(mem_used_percent) FROM SCHEMA(\"Veridox/EC2\", Role) GROUP BY Role",
+          "label": "$${PROP('Dim.Role')}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 70 },
+              { "color": "red", "value": 85 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "EC2 CPU Utilization (%) — AWS/EC2",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+      "targets": [
+        {
+          "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+          "refId": "A",
+          "queryMode": "Metrics",
+          "metricQueryType": 1,
+          "metricEditorMode": 1,
+          "region": "${aws_region}",
+          "period": "300",
+          "sqlExpression": "SELECT AVG(CPUUtilization) FROM SCHEMA(\"AWS/EC2\", InstanceId) GROUP BY InstanceId",
+          "label": "$${PROP('Dim.InstanceId')}"
         }
       ],
       "fieldConfig": {
@@ -66,16 +129,22 @@
       }
     },
     {
-      "id": 3,
-      "title": "Memory Utilization (%)",
+      "id": 5,
+      "title": "EC2 Memory Utilization (%) — Veridox/EC2",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
       "targets": [
         {
-          "expr": "(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100",
-          "legendFormat": "{{role}} - {{instance}}",
-          "refId": "A"
+          "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+          "refId": "A",
+          "queryMode": "Metrics",
+          "metricQueryType": 1,
+          "metricEditorMode": 1,
+          "region": "${aws_region}",
+          "period": "60",
+          "sqlExpression": "SELECT MAX(mem_used_percent) FROM SCHEMA(\"Veridox/EC2\", InstanceId) GROUP BY InstanceId",
+          "label": "$${PROP('Dim.InstanceId')}"
         }
       ],
       "fieldConfig": {
@@ -95,16 +164,22 @@
       }
     },
     {
-      "id": 4,
-      "title": "Root Disk Usage (%)",
+      "id": 6,
+      "title": "Root Disk Usage (%) — Veridox/EC2",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
       "targets": [
         {
-          "expr": "(1 - (node_filesystem_avail_bytes{mountpoint=\"/\",fstype!=\"tmpfs\"} / node_filesystem_size_bytes{mountpoint=\"/\",fstype!=\"tmpfs\"})) * 100",
-          "legendFormat": "{{role}} - {{instance}}",
-          "refId": "A"
+          "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+          "refId": "A",
+          "queryMode": "Metrics",
+          "metricQueryType": 1,
+          "metricEditorMode": 1,
+          "region": "${aws_region}",
+          "period": "60",
+          "sqlExpression": "SELECT MAX(disk_used_percent) FROM SCHEMA(\"Veridox/EC2\", InstanceId) GROUP BY InstanceId",
+          "label": "$${PROP('Dim.InstanceId')}"
         }
       ],
       "fieldConfig": {
@@ -124,34 +199,36 @@
       }
     },
     {
-      "id": 5,
-      "title": "Network Receive Traffic",
+      "id": 7,
+      "title": "Network In / Out (Bytes) — AWS/EC2",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
       "targets": [
         {
-          "expr": "sum by (instance, role) (rate(node_network_receive_bytes_total{device!~\"lo|docker.*|veth.*\"}[5m]))",
-          "legendFormat": "RX {{role}} - {{instance}}",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": { "defaults": { "unit": "Bps" } }
-    },
-    {
-      "id": 6,
-      "title": "Network Transmit Traffic",
-      "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [
+          "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+          "refId": "A",
+          "queryMode": "Metrics",
+          "metricQueryType": 1,
+          "metricEditorMode": 1,
+          "region": "${aws_region}",
+          "period": "300",
+          "sqlExpression": "SELECT SUM(NetworkIn) FROM SCHEMA(\"AWS/EC2\", InstanceId) GROUP BY InstanceId",
+          "label": "In - $${PROP('Dim.InstanceId')}"
+        },
         {
-          "expr": "sum by (instance, role) (rate(node_network_transmit_bytes_total{device!~\"lo|docker.*|veth.*\"}[5m]))",
-          "legendFormat": "TX {{role}} - {{instance}}",
-          "refId": "A"
+          "datasource": { "type": "cloudwatch", "uid": "cloudwatch" },
+          "refId": "B",
+          "queryMode": "Metrics",
+          "metricQueryType": 1,
+          "metricEditorMode": 1,
+          "region": "${aws_region}",
+          "period": "300",
+          "sqlExpression": "SELECT SUM(NetworkOut) FROM SCHEMA(\"AWS/EC2\", InstanceId) GROUP BY InstanceId",
+          "label": "Out - $${PROP('Dim.InstanceId')}"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "Bps" } }
+      "fieldConfig": { "defaults": { "unit": "bytes" } }
     }
   ]
 }
