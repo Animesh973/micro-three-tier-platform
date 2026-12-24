@@ -1,0 +1,315 @@
+#!/bin/bash
+set -Eeuo pipefail
+
+exec > >(tee -a /var/log/veridox-nginx-lb-bootstrap.log) 2>&1
+
+log() {
+  echo "[$(date -u +"%Y-%m-%dT%H:%M:%SZ")] [nginx-lb] $*"
+}
+
+export DEBIAN_FRONTEND=noninteractive
+
+log "Starting Nginx Load Balancer bootstrap"
+
+for attempt in {1..5}; do
+  if apt-get -o DPkg::Lock::Timeout=120 update && \
+     apt-get -o DPkg::Lock::Timeout=120 install -y nginx curl unzip jq; then
+    break
+  fi
+  if [ "$${attempt}" -eq 5 ]; then
+    log "ERROR: Failed to install packages after 5 attempts."
+    exit 1
+  fi
+  sleep 15
+done
+
+# Install AWS CLI v2 for dynamic EC2 ASG target discovery
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$${TMP_DIR}"' EXIT
+curl -fsSL --retry 3 --retry-delay 5 "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "$${TMP_DIR}/awscliv2.zip"
+unzip -qo "$${TMP_DIR}/awscliv2.zip" -d "$${TMP_DIR}"
+"$${TMP_DIR}/aws/install" --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli --update
+
+# Store discovery configuration
+cat >/etc/veridox-nginx-lb.env <<EOF
+AWS_REGION="${aws_region}"
+PROJECT_NAME="${project_name}"
+ENVIRONMENT="${environment}"
+EOF
+chmod 0644 /etc/veridox-nginx-lb.env
+
+# Tune Nginx for higher concurrency under heavy traffic
+sed -i 's/worker_connections [0-9]\+;/worker_connections 4096;/' /etc/nginx/nginx.conf
+if ! grep -q "worker_rlimit_nofile" /etc/nginx/nginx.conf; then
+  sed -i '/^pid /a worker_rlimit_nofile 65535;' /etc/nginx/nginx.conf
+fi
+
+# Initial empty-safe upstream file (populated dynamically right below)
+cat >/etc/nginx/conf.d/upstreams.conf <<'EOF'
+upstream frontend_pool {
+    least_conn;
+    server 127.0.0.1:9 down;
+    keepalive 32;
+}
+
+upstream backend_pool {
+    ip_hash;
+    server 127.0.0.1:9 down;
+    keepalive 32;
+}
+EOF
+
+# Load balancer site config (replaces both Public ALB on :80 and Internal ALB on :8081)
+cat >/etc/nginx/sites-available/veridox-lb <<'NGINX_CONF'
+map $http_x_forwarded_proto $forwarded_proto {
+    default $http_x_forwarded_proto;
+    ""      $scheme;
+}
+
+# Public HTTP entry point (replaces Public ALB)
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+
+    client_max_body_size 25m;
+
+    # Load balancer self health check
+    location = /nginx-health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # Backend API requests distributed across healthy backend ASG instances
+    location /api/ {
+        proxy_pass http://backend_pool;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_set_header X-Forwarded-Host $host;
+
+        proxy_connect_timeout 10s;
+        proxy_send_timeout 120s;
+        proxy_read_timeout 120s;
+
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+        proxy_next_upstream_tries 3;
+    }
+
+    # Google OAuth2 entry points routed to backend pool
+    location /oauth2/ {
+        proxy_pass http://backend_pool;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_set_header X-Forwarded-Host $host;
+
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+        proxy_next_upstream_tries 3;
+    }
+
+    location /login/oauth2/ {
+        proxy_pass http://backend_pool;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_set_header X-Forwarded-Host $host;
+
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+        proxy_next_upstream_tries 3;
+    }
+
+    # Frontend React app requests distributed across healthy frontend ASG instances
+    location / {
+        proxy_pass http://frontend_pool;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_set_header X-Forwarded-Host $host;
+
+        proxy_connect_timeout 10s;
+        proxy_send_timeout 60s;
+        proxy_read_timeout 60s;
+
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+        proxy_next_upstream_tries 3;
+    }
+}
+
+# Internal-style backend pool listener on :8081 (restricted by SG to VPC frontend & bastion)
+server {
+    listen 8081;
+    server_name _;
+
+    client_max_body_size 25m;
+
+    location / {
+        proxy_pass http://backend_pool;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_set_header X-Forwarded-Host $host;
+
+        proxy_connect_timeout 10s;
+        proxy_send_timeout 120s;
+        proxy_read_timeout 120s;
+
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+        proxy_next_upstream_tries 3;
+    }
+}
+NGINX_CONF
+
+ln -sf /etc/nginx/sites-available/veridox-lb /etc/nginx/sites-enabled/veridox-lb
+rm -f /etc/nginx/sites-enabled/default
+
+# Dynamic upstream sync script (acts like ALB Target Group health checks + auto-registration)
+cat >/usr/local/bin/sync-nginx-upstreams.sh <<'SYNC_SCRIPT'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# shellcheck disable=SC1091
+source /etc/veridox-nginx-lb.env
+
+discover_ips() {
+  local role="$1"
+  aws ec2 describe-instances \
+    --region "$AWS_REGION" \
+    --filters \
+      "Name=instance-state-name,Values=running" \
+      "Name=tag:Project,Values=$PROJECT_NAME" \
+      "Name=tag:Environment,Values=$ENVIRONMENT" \
+      "Name=tag:Role,Values=$role" \
+    --query 'Reservations[].Instances[].PrivateIpAddress' \
+    --output text | tr '\t' '\n' | sed '/^$/d' | sort -u
+}
+
+filter_healthy() {
+  local port="$1"
+  local path="$2"
+  local ips="$3"
+  local healthy=()
+  local all=()
+
+  while IFS= read -r ip; do
+    [ -z "$ip" ] && continue
+    all+=("$ip")
+    if curl -fsS --max-time 3 "http://$ip:$port$path" >/dev/null 2>&1; then
+      healthy+=("$ip")
+    fi
+  done <<< "$ips"
+
+  # Prefer only healthy targets; fall back to all running targets while booting
+  if [ "$${#healthy[@]}" -gt 0 ]; then
+    printf '%s\n' "$${healthy[@]}"
+  elif [ "$${#all[@]}" -gt 0 ]; then
+    printf '%s\n' "$${all[@]}"
+  fi
+}
+
+FRONTEND_IPS="$(filter_healthy 80 "/health" "$(discover_ips frontend || true)")"
+BACKEND_IPS="$(filter_healthy 8081 "/actuator/health" "$(discover_ips backend || true)")"
+
+TMP_FILE="$(mktemp)"
+trap 'rm -f "$TMP_FILE"' EXIT
+
+{
+  echo "upstream frontend_pool {"
+  echo "    least_conn;"
+  if [ -n "$FRONTEND_IPS" ]; then
+    while IFS= read -r ip; do
+      [ -n "$ip" ] && echo "    server $ip:80 max_fails=3 fail_timeout=30s;"
+    done <<< "$FRONTEND_IPS"
+  else
+    echo "    server 127.0.0.1:9 down;"
+  fi
+  echo "    keepalive 32;"
+  echo "}"
+  echo ""
+  echo "upstream backend_pool {"
+  echo "    ip_hash;"
+  if [ -n "$BACKEND_IPS" ]; then
+    while IFS= read -r ip; do
+      [ -n "$ip" ] && echo "    server $ip:8081 max_fails=3 fail_timeout=30s;"
+    done <<< "$BACKEND_IPS"
+  else
+    echo "    server 127.0.0.1:9 down;"
+  fi
+  echo "    keepalive 32;"
+  echo "}"
+} > "$TMP_FILE"
+
+TARGET_FILE="/etc/nginx/conf.d/upstreams.conf"
+if ! cmp -s "$TMP_FILE" "$TARGET_FILE" 2>/dev/null; then
+  cp "$TMP_FILE" "$TARGET_FILE"
+  chmod 0644 "$TARGET_FILE"
+  if nginx -t; then
+    systemctl reload nginx || systemctl restart nginx
+    echo "[$(date -u +"%Y-%m-%dT%H:%M:%SZ")] Reloaded Nginx upstreams (frontend=[$(echo "$FRONTEND_IPS" | tr '\n' ' ')] backend=[$(echo "$BACKEND_IPS" | tr '\n' ' ')])"
+  else
+    echo "[$(date -u +"%Y-%m-%dT%H:%M:%SZ")] ERROR: nginx -t failed after upstream update" >&2
+    exit 1
+  fi
+fi
+SYNC_SCRIPT
+
+chmod 0755 /usr/local/bin/sync-nginx-upstreams.sh
+
+# Systemd service & timer to refresh ASG targets every 15 seconds
+cat >/etc/systemd/system/sync-nginx-upstreams.service <<'UNIT'
+[Unit]
+Description=Sync Veridox ASG instances into Nginx load balancer upstreams
+After=network-online.target nginx.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/sync-nginx-upstreams.sh
+UNIT
+
+cat >/etc/systemd/system/sync-nginx-upstreams.timer <<'TIMER'
+[Unit]
+Description=Periodically sync Veridox ASG instances into Nginx upstreams
+
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=15s
+AccuracySec=2s
+Unit=sync-nginx-upstreams.service
+
+[Install]
+WantedBy=timers.target
+TIMER
+
+nginx -t
+systemctl enable nginx
+systemctl restart nginx
+
+# Initial sync at boot (non-fatal if ASG instances are still starting)
+/usr/local/bin/sync-nginx-upstreams.sh || true
+
+systemctl daemon-reload
+systemctl enable --now sync-nginx-upstreams.timer
+
+log "Nginx Load Balancer bootstrap completed successfully"

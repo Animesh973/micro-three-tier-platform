@@ -139,11 +139,19 @@ reconcile_rule() {
 }
 
 # Ingress rules (mirrors modules/security/main.tf)
-reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.public_alb_http"           "${PREFIX}-public-alb-sg"   "false" "tcp" 80   80   "cidr"   "0.0.0.0/0"
-reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.internal_alb_backend"      "${PREFIX}-internal-alb-sg" "false" "tcp" 8081 8081 "ref_sg" "${PREFIX}-frontend-ec2-sg"
-reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.internal_alb_from_bastion" "${PREFIX}-internal-alb-sg" "false" "tcp" 8081 8081 "ref_sg" "${PREFIX}-bastion-sg"
-reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.frontend_from_public_alb"  "${PREFIX}-frontend-ec2-sg" "false" "tcp" 80   80   "ref_sg" "${PREFIX}-public-alb-sg"
-reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.backend_from_internal_alb" "${PREFIX}-backend-ec2-sg"  "false" "tcp" 8081 8081 "ref_sg" "${PREFIX}-internal-alb-sg"
+# ALB rules (commented out — replaced by Nginx Load Balancer)
+# reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.public_alb_http"           "${PREFIX}-public-alb-sg"   "false" "tcp" 80   80   "cidr"   "0.0.0.0/0"
+# reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.internal_alb_backend"      "${PREFIX}-internal-alb-sg" "false" "tcp" 8081 8081 "ref_sg" "${PREFIX}-frontend-ec2-sg"
+# reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.internal_alb_from_bastion" "${PREFIX}-internal-alb-sg" "false" "tcp" 8081 8081 "ref_sg" "${PREFIX}-bastion-sg"
+# reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.frontend_from_public_alb"  "${PREFIX}-frontend-ec2-sg" "false" "tcp" 80   80   "ref_sg" "${PREFIX}-public-alb-sg"
+# reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.backend_from_internal_alb" "${PREFIX}-backend-ec2-sg"  "false" "tcp" 8081 8081 "ref_sg" "${PREFIX}-internal-alb-sg"
+reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.nginx_lb_http"                  "${PREFIX}-nginx-lb-sg"     "false" "tcp" 80   80   "cidr"   "0.0.0.0/0"
+reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.nginx_lb_backend_from_frontend" "${PREFIX}-nginx-lb-sg"     "false" "tcp" 8081 8081 "ref_sg" "${PREFIX}-frontend-ec2-sg"
+reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.nginx_lb_backend_from_bastion"  "${PREFIX}-nginx-lb-sg"     "false" "tcp" 8081 8081 "ref_sg" "${PREFIX}-bastion-sg"
+reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.nginx_lb_ssh_from_bastion"      "${PREFIX}-nginx-lb-sg"     "false" "tcp" 22   22   "ref_sg" "${PREFIX}-bastion-sg"
+reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.frontend_from_nginx_lb"         "${PREFIX}-frontend-ec2-sg" "false" "tcp" 80   80   "ref_sg" "${PREFIX}-nginx-lb-sg"
+reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.backend_from_nginx_lb"          "${PREFIX}-backend-ec2-sg"  "false" "tcp" 8081 8081 "ref_sg" "${PREFIX}-nginx-lb-sg"
+reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.ssm_from_nginx_lb"              "${PREFIX}-ssm-endpoint-sg" "false" "tcp" 443  443  "ref_sg" "${PREFIX}-nginx-lb-sg"
 reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.efs_from_backend"          "${PREFIX}-efs-sg"          "false" "tcp" 2049 2049 "ref_sg" "${PREFIX}-backend-ec2-sg"
 reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.ssm_from_frontend"         "${PREFIX}-ssm-endpoint-sg" "false" "tcp" 443  443  "ref_sg" "${PREFIX}-frontend-ec2-sg"
 reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.ssm_from_backend"          "${PREFIX}-ssm-endpoint-sg" "false" "tcp" 443  443  "ref_sg" "${PREFIX}-backend-ec2-sg"
@@ -160,8 +168,10 @@ reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.ssm_from_mon
 reconcile_rule "module.security.aws_vpc_security_group_ingress_rule.ssm_from_grafana"          "${PREFIX}-ssm-endpoint-sg" "false" "tcp" 443  443  "ref_sg" "${PREFIX}-grafana-ec2-sg"
 
 # Egress rules (mirrors modules/security/main.tf)
-reconcile_rule "module.security.aws_vpc_security_group_egress_rule.public_alb_outbound"        "${PREFIX}-public-alb-sg"   "true"  "-1"  -1   -1   "cidr"   "0.0.0.0/0"
-reconcile_rule "module.security.aws_vpc_security_group_egress_rule.internal_alb_outbound"      "${PREFIX}-internal-alb-sg" "true"  "-1"  -1   -1   "cidr"   "0.0.0.0/0"
+# ALB egress rules (commented out — replaced by Nginx Load Balancer)
+# reconcile_rule "module.security.aws_vpc_security_group_egress_rule.public_alb_outbound"        "${PREFIX}-public-alb-sg"   "true"  "-1"  -1   -1   "cidr"   "0.0.0.0/0"
+# reconcile_rule "module.security.aws_vpc_security_group_egress_rule.internal_alb_outbound"      "${PREFIX}-internal-alb-sg" "true"  "-1"  -1   -1   "cidr"   "0.0.0.0/0"
+reconcile_rule "module.security.aws_vpc_security_group_egress_rule.nginx_lb_outbound"          "${PREFIX}-nginx-lb-sg"     "true"  "-1"  -1   -1   "cidr"   "0.0.0.0/0"
 reconcile_rule "module.security.aws_vpc_security_group_egress_rule.frontend_outbound"          "${PREFIX}-frontend-ec2-sg" "true"  "-1"  -1   -1   "cidr"   "0.0.0.0/0"
 reconcile_rule "module.security.aws_vpc_security_group_egress_rule.backend_outbound"           "${PREFIX}-backend-ec2-sg"  "true"  "-1"  -1   -1   "cidr"   "0.0.0.0/0"
 reconcile_rule "module.security.aws_vpc_security_group_egress_rule.efs_outbound"               "${PREFIX}-efs-sg"          "true"  "-1"  -1   -1   "cidr"   "${VPC_CIDR}"

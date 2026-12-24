@@ -31,26 +31,51 @@ output "nat_gateway_id" {
   value = module.vpc.nat_gateway_id
 }
 
-output "alb_dns_name" {
-  description = "Public ALB DNS name for the frontend"
-  value       = module.alb.public_alb_dns_name
+# ALB outputs (commented out — replaced by Nginx Load Balancer)
+# output "alb_dns_name" {
+#   description = "Public ALB DNS name for the frontend"
+#   value       = module.alb.public_alb_dns_name
+# }
+#
+# output "target_group_arn" {
+#   description = "Frontend target group ARN (legacy output)"
+#   value       = module.alb.frontend_target_group_arn
+# }
+#
+# output "frontend_target_group_arn" {
+#   value = module.alb.frontend_target_group_arn
+# }
+#
+# output "backend_target_group_arn" {
+#   value = module.alb.backend_target_group_arn
+# }
+#
+# output "backend_internal_alb_dns_name" {
+#   value = module.alb.internal_alb_dns_name
+# }
+
+# --------------------------------------------------
+# NGINX LOAD BALANCER OUTPUTS
+# --------------------------------------------------
+
+output "nginx_lb_instance_id" {
+  description = "Nginx load balancer EC2 instance ID"
+  value       = module.nginx_lb.nginx_lb_instance_id
 }
 
-output "target_group_arn" {
-  description = "Frontend target group ARN (legacy output)"
-  value       = module.alb.frontend_target_group_arn
+output "nginx_lb_public_ip" {
+  description = "Stable Elastic IP of the Nginx load balancer"
+  value       = module.nginx_lb.nginx_lb_public_ip
 }
 
-output "frontend_target_group_arn" {
-  value = module.alb.frontend_target_group_arn
+output "nginx_lb_private_ip" {
+  description = "Private IP of the Nginx load balancer"
+  value       = module.nginx_lb.nginx_lb_private_ip
 }
 
-output "backend_target_group_arn" {
-  value = module.alb.backend_target_group_arn
-}
-
-output "backend_internal_alb_dns_name" {
-  value = module.alb.internal_alb_dns_name
+output "nginx_lb_url" {
+  description = "Public HTTP URL served by the Nginx load balancer"
+  value       = module.nginx_lb.nginx_lb_url
 }
 
 output "frontend_autoscaling_group_name" {

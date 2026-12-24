@@ -47,13 +47,15 @@ variable "instance_profile_name" {
 }
 
 variable "frontend_tg_arn" {
-  description = "Frontend ALB target group ARN for health checks"
+  description = "Optional legacy frontend ALB target group ARN"
   type        = string
+  default     = ""
 }
 
 variable "backend_tg_arn" {
-  description = "Backend internal ALB target group ARN for health checks"
+  description = "Optional legacy backend internal ALB target group ARN"
   type        = string
+  default     = ""
 }
 
 variable "frontend_asg_name" {
@@ -67,7 +69,13 @@ variable "backend_asg_name" {
 }
 
 variable "internal_alb_dns" {
-  description = "Internal backend ALB DNS name"
+  description = "Optional legacy internal backend ALB DNS name"
+  type        = string
+  default     = ""
+}
+
+variable "nginx_lb_private_ip" {
+  description = "Private IP address of the Nginx load balancer EC2 instance"
   type        = string
 }
 

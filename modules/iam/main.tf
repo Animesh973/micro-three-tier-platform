@@ -309,3 +309,45 @@ resource "aws_iam_role_policy_attachment" "monitoring_ssm" {
   role       = aws_iam_role.monitoring.name
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
 }
+
+# --------------------------------------------------
+# NGINX LOAD BALANCER IAM ROLE (DYNAMIC ASG DISCOVERY)
+# --------------------------------------------------
+
+resource "aws_iam_role" "nginx_lb" {
+  name               = "${var.project_name}-nginx-lb-role"
+  assume_role_policy = data.aws_iam_policy_document.ec2_assume_role.json
+
+  tags = {
+    Name = "${var.project_name}-nginx-lb-role"
+  }
+}
+
+resource "aws_iam_role_policy" "nginx_lb_discovery" {
+  name = "${var.project_name}-nginx-lb-discovery-policy"
+  role = aws_iam_role.nginx_lb.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "ec2:DescribeInstances"
+        ]
+        Resource = "*"
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "nginx_lb_ssm" {
+  role       = aws_iam_role.nginx_lb.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+resource "aws_iam_instance_profile" "nginx_lb" {
+  name = "${var.project_name}-nginx-lb-instance-profile"
+  role = aws_iam_role.nginx_lb.name
+}
