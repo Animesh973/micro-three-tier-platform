@@ -350,7 +350,8 @@ resource "aws_iam_role_policy" "grafana_cloudwatch_read" {
         Effect = "Allow"
         Action = [
           "ec2:DescribeTags",
-          "tag:GetResources"
+          "tag:GetResources",
+          "oam:ListSinks"
         ]
         Resource = "*"
       }
