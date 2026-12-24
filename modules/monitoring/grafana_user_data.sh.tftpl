@@ -110,12 +110,15 @@ groups:
             model:
               datasource: { type: cloudwatch, uid: cloudwatch }
               queryMode: Metrics
-              metricQueryType: 1
-              metricEditorMode: 1
+              metricQueryType: 0
+              metricEditorMode: 0
               region: default
+              namespace: AWS/EC2
+              metricName: StatusCheckFailed
               period: "300"
               statistic: Maximum
-              sqlExpression: 'SELECT MAX(StatusCheckFailed) FROM SCHEMA("AWS/EC2", InstanceId) GROUP BY InstanceId'
+              dimensions: { InstanceId: "*" }
+              matchExact: true
               refId: A
           - refId: C
             datasourceUid: __expr__
@@ -143,12 +146,15 @@ groups:
             model:
               datasource: { type: cloudwatch, uid: cloudwatch }
               queryMode: Metrics
-              metricQueryType: 1
-              metricEditorMode: 1
+              metricQueryType: 0
+              metricEditorMode: 0
               region: default
+              namespace: AWS/EC2
+              metricName: CPUUtilization
               period: "300"
               statistic: Average
-              sqlExpression: 'SELECT AVG(CPUUtilization) FROM SCHEMA("AWS/EC2", InstanceId) GROUP BY InstanceId'
+              dimensions: { InstanceId: "*" }
+              matchExact: true
               refId: A
           - refId: C
             datasourceUid: __expr__
@@ -176,12 +182,15 @@ groups:
             model:
               datasource: { type: cloudwatch, uid: cloudwatch }
               queryMode: Metrics
-              metricQueryType: 1
-              metricEditorMode: 1
+              metricQueryType: 0
+              metricEditorMode: 0
               region: default
+              namespace: Veridox/EC2
+              metricName: mem_used_percent
               period: "300"
               statistic: Maximum
-              sqlExpression: 'SELECT MAX(mem_used_percent) FROM SCHEMA("Veridox/EC2", InstanceId) GROUP BY InstanceId'
+              dimensions: { InstanceId: "*" }
+              matchExact: true
               refId: A
           - refId: C
             datasourceUid: __expr__
@@ -209,12 +218,15 @@ groups:
             model:
               datasource: { type: cloudwatch, uid: cloudwatch }
               queryMode: Metrics
-              metricQueryType: 1
-              metricEditorMode: 1
+              metricQueryType: 0
+              metricEditorMode: 0
               region: default
+              namespace: Veridox/EC2
+              metricName: disk_used_percent
               period: "300"
               statistic: Maximum
-              sqlExpression: 'SELECT MAX(disk_used_percent) FROM SCHEMA("Veridox/EC2", InstanceId) GROUP BY InstanceId'
+              dimensions: { InstanceId: "*" }
+              matchExact: true
               refId: A
           - refId: C
             datasourceUid: __expr__
