@@ -74,15 +74,34 @@ module "iam" {
   pdf_bucket_arn        = module.s3.bucket_arn
 }
 
-module "alb" {
-  source = "./modules/alb"
+# --------------------------------------------------
+# ALB MODULE (COMMENTED OUT — REPLACED BY NGINX LOAD BALANCER)
+# --------------------------------------------------
+# module "alb" {
+#   source = "./modules/alb"
+#
+#   project_name       = local.deployment_name
+#   vpc_id             = module.vpc.vpc_id
+#   public_subnet_ids  = module.vpc.public_subnet_ids
+#   private_subnet_ids = module.vpc.private_subnet_ids
+#   public_alb_sg_id   = module.security.public_alb_sg_id
+#   internal_alb_sg_id = module.security.internal_alb_sg_id
+# }
 
-  project_name       = local.deployment_name
-  vpc_id             = module.vpc.vpc_id
-  public_subnet_ids  = module.vpc.public_subnet_ids
-  private_subnet_ids = module.vpc.private_subnet_ids
-  public_alb_sg_id   = module.security.public_alb_sg_id
-  internal_alb_sg_id = module.security.internal_alb_sg_id
+# --------------------------------------------------
+# NGINX LOAD BALANCER (REPLACES PUBLIC & INTERNAL ALB)
+# --------------------------------------------------
+module "nginx_lb" {
+  source = "./modules/nginx-lb"
+
+  project_name          = local.deployment_name
+  environment           = var.environment
+  aws_region            = var.aws_region
+  public_subnet_id      = module.vpc.public_subnet_ids[0]
+  nginx_lb_sg_id        = module.security.nginx_lb_sg_id
+  instance_profile_name = module.iam.nginx_lb_instance_profile_name
+  key_pair_name         = var.key_pair_name
+  instance_type         = "t3.small"
 }
 module "patch_management" {
   source       = "./modules/patch-management"
@@ -96,7 +115,7 @@ module "frontend_asg" {
   aws_region           = var.aws_region
   environment          = var.environment
   service              = "frontend"
-  backend_upstream     = "${module.alb.internal_alb_dns_name}:8081"
+  backend_upstream     = "${module.nginx_lb.nginx_lb_private_ip}:8081"
   users_table_name     = module.dynamodb.users_table_name
   contracts_table_name = module.dynamodb.contracts_table_name
   pdf_bucket_name      = module.s3.bucket_name
@@ -104,7 +123,7 @@ module "frontend_asg" {
   ec2_sg_id            = module.security.frontend_ec2_sg_id
 
   instance_profile_name = module.iam.frontend_instance_profile_name
-  target_group_arn      = module.alb.frontend_target_group_arn
+  # target_group_arn    = module.alb.frontend_target_group_arn
 
   efs_file_system_id  = ""
   efs_access_point_id = ""
@@ -130,8 +149,8 @@ module "backend_asg" {
   private_subnet_ids = module.vpc.private_subnet_ids
   ec2_sg_id          = module.security.backend_ec2_sg_id
 
-  instance_profile_name  = module.iam.backend_instance_profile_name
-  target_group_arn       = module.alb.backend_target_group_arn
+  instance_profile_name = module.iam.backend_instance_profile_name
+  # target_group_arn     = module.alb.backend_target_group_arn
   users_table_name       = module.dynamodb.users_table_name
   contracts_table_name   = module.dynamodb.contracts_table_name
   rate_limits_table_name = module.dynamodb.rate_limits_table_name
@@ -179,37 +198,38 @@ resource "aws_cloudwatch_metric_alarm" "ec2_cpu" {
   alarm_actions      = [module.notifications.topic_arn]
 }
 
-resource "aws_cloudwatch_metric_alarm" "alb_unhealthy" {
-  for_each = {
-    frontend = {
-      load_balancer = module.alb.public_alb_arn_suffix
-      target_group  = module.alb.frontend_target_group_arn_suffix
-    }
-    backend = {
-      load_balancer = module.alb.internal_alb_arn_suffix
-      target_group  = module.alb.backend_target_group_arn_suffix
-    }
-  }
-
-  alarm_name          = "${local.deployment_name}-${each.key}-unhealthy-targets"
-  alarm_description   = "Veridox ${each.key} ALB has unhealthy targets"
-  comparison_operator = "GreaterThanOrEqualToThreshold"
-
-  evaluation_periods = 2
-  period             = 300
-  metric_name        = "UnHealthyHostCount"
-  namespace          = "AWS/ApplicationELB"
-  statistic          = "Maximum"
-  threshold          = 1
-
-  dimensions = {
-    LoadBalancer = each.value.load_balancer
-    TargetGroup  = each.value.target_group
-  }
-
-  treat_missing_data = "notBreaching"
-  alarm_actions      = [module.notifications.topic_arn]
-}
+# ALB unhealthy targets alarm (commented out — replaced by Nginx LB)
+# resource "aws_cloudwatch_metric_alarm" "alb_unhealthy" {
+#   for_each = {
+#     frontend = {
+#       load_balancer = module.alb.public_alb_arn_suffix
+#       target_group  = module.alb.frontend_target_group_arn_suffix
+#     }
+#     backend = {
+#       load_balancer = module.alb.internal_alb_arn_suffix
+#       target_group  = module.alb.backend_target_group_arn_suffix
+#     }
+#   }
+#
+#   alarm_name          = "${local.deployment_name}-${each.key}-unhealthy-targets"
+#   alarm_description   = "Veridox ${each.key} ALB has unhealthy targets"
+#   comparison_operator = "GreaterThanOrEqualToThreshold"
+#
+#   evaluation_periods = 2
+#   period             = 300
+#   metric_name        = "UnHealthyHostCount"
+#   namespace          = "AWS/ApplicationELB"
+#   statistic          = "Maximum"
+#   threshold          = 1
+#
+#   dimensions = {
+#     LoadBalancer = each.value.load_balancer
+#     TargetGroup  = each.value.target_group
+#   }
+#
+#   treat_missing_data = "notBreaching"
+#   alarm_actions      = [module.notifications.topic_arn]
+# }
 
 # --------------------------------------------------
 # DYNAMODB MODULE
@@ -258,12 +278,14 @@ module "bastion" {
   public_subnet_id      = module.vpc.public_subnet_ids[0]
   bastion_sg_id         = module.security.bastion_sg_id
   instance_profile_name = module.iam.bastion_instance_profile_name
-  frontend_tg_arn       = module.alb.frontend_target_group_arn
-  backend_tg_arn        = module.alb.backend_target_group_arn
-  frontend_asg_name     = module.frontend_asg.autoscaling_group_name
-  backend_asg_name      = module.backend_asg.autoscaling_group_name
-  internal_alb_dns      = module.alb.internal_alb_dns_name
-  grafana_private_ip    = module.monitoring.grafana_private_ip
+  # Commented out — ALB replaced by Nginx Load Balancer
+  # frontend_tg_arn     = module.alb.frontend_target_group_arn
+  # backend_tg_arn      = module.alb.backend_target_group_arn
+  # internal_alb_dns    = module.alb.internal_alb_dns_name
+  frontend_asg_name   = module.frontend_asg.autoscaling_group_name
+  backend_asg_name    = module.backend_asg.autoscaling_group_name
+  nginx_lb_private_ip = module.nginx_lb.nginx_lb_private_ip
+  grafana_private_ip  = module.monitoring.grafana_private_ip
 
   key_pair_name = var.key_pair_name
   instance_type = "t3.micro"

@@ -23,6 +23,7 @@ BACKEND_TG_ARN="${backend_tg_arn}"
 FRONTEND_ASG_NAME="${frontend_asg_name}"
 BACKEND_ASG_NAME="${backend_asg_name}"
 INTERNAL_ALB_DNS="${internal_alb_dns}"
+NGINX_LB_PRIVATE_IP="${nginx_lb_private_ip}"
 GRAFANA_PRIVATE_IP="${grafana_private_ip}"
 EOF
 chmod 0644 /etc/veridox-bastion.env
@@ -111,16 +112,20 @@ case "$cmd" in
     echo ""
     echo "=== Backend Instances ($BACKEND_ASG_NAME) ==="
     get_instances_json backend | jq -r 'sort_by(.LaunchTime) | to_entries[] | "  [\(.key)] \(.value.InstanceId) | AZ=\(.value.Placement.AvailabilityZone) | Subnet=\(.value.SubnetId) | PrimaryIP=\(.value.PrivateIpAddress) | SecondaryIPs=\([.value.NetworkInterfaces[].PrivateIpAddresses[] | select(.Primary == false) | .PrivateIpAddress] | join(","))"'
-    echo ""
-    echo "=== Frontend Target Group Health ==="
-    aws elbv2 describe-target-health --region "$AWS_REGION" --target-group-arn "$FRONTEND_TG_ARN" \
-      --query 'TargetHealthDescriptions[].{Target:Target.Id,Port:Target.Port,State:TargetHealth.State,Reason:TargetHealth.Reason,Description:TargetHealth.Description}' \
-      --output table
-    echo ""
-    echo "=== Backend Target Group Health ==="
-    aws elbv2 describe-target-health --region "$AWS_REGION" --target-group-arn "$BACKEND_TG_ARN" \
-      --query 'TargetHealthDescriptions[].{Target:Target.Id,Port:Target.Port,State:TargetHealth.State,Reason:TargetHealth.Reason,Description:TargetHealth.Description}' \
-      --output table
+    if [ -n "$${FRONTEND_TG_ARN:-}" ]; then
+      echo ""
+      echo "=== Frontend Target Group Health ==="
+      aws elbv2 describe-target-health --region "$AWS_REGION" --target-group-arn "$FRONTEND_TG_ARN" \
+        --query 'TargetHealthDescriptions[].{Target:Target.Id,Port:Target.Port,State:TargetHealth.State,Reason:TargetHealth.Reason,Description:TargetHealth.Description}' \
+        --output table
+    fi
+    if [ -n "$${BACKEND_TG_ARN:-}" ]; then
+      echo ""
+      echo "=== Backend Target Group Health ==="
+      aws elbv2 describe-target-health --region "$AWS_REGION" --target-group-arn "$BACKEND_TG_ARN" \
+        --query 'TargetHealthDescriptions[].{Target:Target.Id,Port:Target.Port,State:TargetHealth.State,Reason:TargetHealth.Reason,Description:TargetHealth.Description}' \
+        --output table
+    fi
     ;;
 
   ip)
@@ -160,8 +165,9 @@ case "$cmd" in
     ;;
 
   health)
-    echo "Checking internal backend ALB: http://$INTERNAL_ALB_DNS:8081/actuator/health"
-    curl -i -sS --max-time 10 "http://$INTERNAL_ALB_DNS:8081/actuator/health"
+    TARGET_HOST="$${NGINX_LB_PRIVATE_IP:-$INTERNAL_ALB_DNS}"
+    echo "Checking backend pool via Nginx LB: http://$TARGET_HOST:8081/actuator/health"
+    curl -i -sS --max-time 10 "http://$TARGET_HOST:8081/actuator/health"
     echo ""
     ;;
 

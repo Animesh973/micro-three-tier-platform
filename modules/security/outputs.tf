@@ -1,9 +1,15 @@
-output "public_alb_sg_id" {
-  value = aws_security_group.public_alb.id
-}
+# ALB Security Group outputs (commented out — replaced by Nginx LB)
+# output "public_alb_sg_id" {
+#   value = aws_security_group.public_alb.id
+# }
+#
+# output "internal_alb_sg_id" {
+#   value = aws_security_group.internal_alb.id
+# }
 
-output "internal_alb_sg_id" {
-  value = aws_security_group.internal_alb.id
+output "nginx_lb_sg_id" {
+  description = "Security group ID for Nginx load balancer EC2"
+  value       = aws_security_group.nginx_lb.id
 }
 
 output "frontend_ec2_sg_id" {

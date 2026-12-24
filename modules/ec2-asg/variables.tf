@@ -40,7 +40,9 @@ variable "instance_profile_name" {
 }
 
 variable "target_group_arn" {
-  type = string
+  description = "Optional legacy ALB target group ARN (unused when Nginx LB is enabled)"
+  type        = string
+  default     = ""
 }
 
 variable "efs_file_system_id" {
