@@ -82,12 +82,13 @@ providers:
       path: /var/lib/grafana/dashboards
 DASHPROV
 
-cat > dashboards/ec2-infrastructure.json <<'EC2DASH'
-${ec2_dashboard_json}
+# Dashboards are gzip+base64 encoded to keep EC2 user_data well under the 16 KB limit
+base64 -d <<'EC2DASH' | gunzip > dashboards/ec2-infrastructure.json
+${ec2_dashboard_json_gz}
 EC2DASH
 
-cat > dashboards/backend-application.json <<'APPDASH'
-${backend_dashboard_json}
+base64 -d <<'APPDASH' | gunzip > dashboards/backend-application.json
+${backend_dashboard_json_gz}
 APPDASH
 
 # Provision Grafana unified alerting rules querying AWS CloudWatch APIs directly

@@ -101,10 +101,10 @@ resource "aws_instance" "grafana" {
     aws_region   = var.aws_region
     environment  = var.environment
     project_name = var.project_name
-    ec2_dashboard_json = jsonencode(jsondecode(templatefile("${path.module}/dashboards/ec2-infrastructure.json", {
+    ec2_dashboard_json_gz = base64gzip(jsonencode(jsondecode(templatefile("${path.module}/dashboards/ec2-infrastructure.json", {
       aws_region = var.aws_region
-    })))
-    backend_dashboard_json = jsonencode(jsondecode(templatefile("${path.module}/dashboards/backend-application.json", {
+    }))))
+    backend_dashboard_json_gz = base64gzip(jsonencode(jsondecode(templatefile("${path.module}/dashboards/backend-application.json", {
       aws_region             = var.aws_region
       frontend_log_group     = var.frontend_log_group
       backend_log_group      = var.backend_log_group
@@ -112,7 +112,7 @@ resource "aws_instance" "grafana" {
       frontend_log_group_arn = var.frontend_log_group_arn
       backend_log_group_arn  = var.backend_log_group_arn
       nginx_log_group_arn    = var.nginx_log_group_arn
-    })))
+    }))))
   })
 
   user_data_replace_on_change = true
